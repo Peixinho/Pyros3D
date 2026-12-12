@@ -75,6 +75,12 @@ namespace p3d {
 		bool ui = true;
 		// Where nothing was drawn, nothing: alpha 0 there - a picture to lay over something else (an inventory's figure)
 		bool transparent = false;
+		// The picture's mip chain, made on the GPU once it is drawn (SceneView::SetMipmaps - a car's dash screen, seen a
+		// quarter its size: without mips its thin lines and small text fell between the screen's pixels, half there or
+		// gone). `mipped`: what is shown - target's size and format, its whole chain, TexSampled | TexCopyDst;
+		// mipScratch[k], k >= 1: level k drawn into a target of its own (TexColorTarget | TexSampled | TexCopySrc),
+		// then copied in. target needs TexCopySrc. [0] unused
+		gfx::Texture mipped; std::vector<gfx::Texture> mipScratch;
 	};
 
 	class PYROS3D_API SceneRenderer
@@ -168,7 +174,8 @@ namespace p3d {
 		void ResetHistory() { taaHistory = false; }
 		// Particles at half resolution, composited over the picture (on unless turned off; PYROS_RENDERER_HALF_PARTICLES=0 too)
 		void SetHalfResolutionParticles(const bool on) { halfParticles = on; }
-		// How many visible surfaces its last frame left undrawn - their pipelines still being made (a bake draws again)
+		// How many visible surfaces its last frame left undrawn or drawn unfinished - their pipelines still being made, or their
+		// maps (a bake draws again)
 		uint32 PendingDraws() const { return notDrawnYet; }
 		bool halfParticles = true;
 		FrameGraph graph;     // (the frame's passes, and every texture's state between them)
@@ -213,6 +220,15 @@ namespace p3d {
 		// textures, instances, groups - let go, as a new object may land at a freed one's address. Pipelines and compiled
 		// surfaces (by their text) stay.
 		void ForgetScene();
+		// A view drawn beside another (a mirror, a screen in the scene, a reflection probe's faces): the scene's meshes
+		// and textures on the GPU are that one's - looked up there, made there, kept there - not made again for this
+		// one. Each view had its own copy of every vertex, index and texel it drew: a car's four mirrors and the main
+		// view, five copies of a circuit and its field - 10 GB of a 16 GB machine before the race had begun. nullptr:
+		// its own. Only on the same device; what this one had made is let go.
+		void SetShareFrom(SceneRenderer* owner);
+		// (the temporal resolve where things move: this frame's share at 60 Hz - less, steadier and softer; 0: a third)
+		void SetTemporalMotion(const f32 share) { taaMotion = share; }
+		f32 GetTemporalMotion() const { return taaMotion; }
 		// What is under a pixel (x, y from the picture's top left) of the view last drawn: the nearest of its drawn
 		// meshes the pixel's ray meets - their triangles where it is, on the CPU (an editor's click). Instanced, skinned
 		// and self-moving meshes are met as their own shape, unposed.
@@ -228,6 +244,8 @@ namespace p3d {
 		gfx::Device* GetDevice() const { return device; }
 		// Its look as another's is set: the ambient (and how it is made), background, exposure and curve, sky, haze,
 		// clouds, reflections, levels of detail, culling, the solved light - a second view of the same scene
+		// (the renderer whose local lights' shadow tiles this one takes instead of drawing its own: nullptr none)
+		void SetShadowLender(SceneRenderer* lender) { shadowLender = lender; }
 		void CopySettingsFrom(const SceneRenderer &o)
 		{
 			ambient = o.ambient; ambientMode = o.ambientMode; ambientSky = o.ambientSky; ambientEquator = o.ambientEquator; ambientGround = o.ambientGround;
@@ -289,6 +307,12 @@ namespace p3d {
 		// Ray-traced reflections: the view's ray mirrored at each pixel through the scene's triangles, what it finds lit by
 		// the sun and the sky - what the screen does not show too (behind the camera, under what hides it) - in place of the
 		// screen's reflections, on what is smooth enough to mirror (rough under 0.4)
+		// (the local lights' shadows kept to those that matter to the picture: no further from the eye than `reach` metres
+		// (from the edge of what the light reaches), and the nearest `most` of them. Every shadowed lamp draws what it
+		// lights again into its own map each frame: a circuit's 98 floodlights took the whole atlas - 63 maps a frame, most
+		// of them of lamps kilometres away - and a night race ran at 35 frames a second on an RTX 5090)
+		void SetLocalShadowLimit(const f32 reach, const uint32 most) { localShadowReach = reach; localShadowMost = most; }
+		f32 localShadowReach = 1e9f; uint32 localShadowMost = 1024;
 		void SetRayTracedReflections(const bool on) { if (on != rtReflectionsOn) { rtReflectionsOn = on; targetWidth = 0; } }
 		bool GetRayTracedReflections() const { return rtReflectionsOn; }
 		bool rtReflectionsOn = false;
@@ -364,6 +388,7 @@ namespace p3d {
 			uint64 revision = ~0ull;            // (ContentRevision of what it was made of)
 			uint32 geometryId = 0;              // (the geometry it was made of: another at a freed one's address is not it)
 			Vec3 center; f32 radius = 0.f;      // (its bounding sphere, from its own vertices)
+			Vec3 half; bool boxed = false;      // (and its box round that centre: half its size along each of its own axes)
 			gfx::Buffer colors;                 // (its aColor per vertex, white where it has none - made for the UI pass)
 			gfx::Buffer skin;                   // (a skinned mesh's: each vertex's four bones and their weights)
 			uint32 vertexCount = 0;
@@ -373,6 +398,13 @@ namespace p3d {
 			// (a two-sided mesh with faces back to back, drawn one-sided: its triangles, and those with no other at their
 			// back a second time, turned round - SidedFor)
 			gfx::Buffer sided; uint32 sidedCount = 0; uint64 sidedRevision = ~0ull;
+			// (a mesh of many triangles, in pieces: its triangles again, those near each other one after another, and
+			// each run's sphere - a pass that sees part of it draws those runs alone. A circuit's ground is a handful of
+			// meshes each as long as the circuit: no test of the whole of one keeps it out of a lamp's shadow map, and
+			// each map drew a million triangles of track it could not hold - MeshFor, DrawChunks)
+			struct Chunk { Vec3 center; f32 radius = 0.f; uint32 first = 0, count = 0; };
+			std::vector<Chunk> chunks; gfx::Buffer chunked;
+			std::vector<Chunk> chunkGroups;     // (each eight runs' sphere: first, count the runs it holds - tested before them)
 		};
 		// (which geometries each buffer is of - noted as their GPU meshes are made - and how far GeometryBuffer's writes
 		// have been read: each gather marks the geometries of the buffers written since)
@@ -408,6 +440,7 @@ namespace p3d {
 			gfx::Pipeline pipeline, pipelineInstanced; gfx::BindGroup group;     // (pipelineInstanced: its pipeline drawing many at once)
 			gfx::Pipeline cutPipeline, cutPipelineInstanced;     // (alpha-cut: its cut alone, ahead of its light at that depth - `pipeline` then)
 			gfx::Buffer instances; uint32 instanceCount = 0;     // (an instanced component's: its per-instance stream)
+			uint64 instanceSerial = 0;                           // (which making of that stream: InstancesGpu::serial)
 			bool alphaCut = false; gfx::Texture baseMap;          // (an alpha-cut caster's: its shadow cut by its base colour's alpha)
 			CustomShaderMaterial* custom = nullptr;              // (a material with its own surface: drawn by its compiled pipeline)
 			bool movesItself = false;                            // (its surface's vertex stage moves it: not in the depth prepass)
@@ -451,6 +484,9 @@ namespace p3d {
 		struct InstancesGpu
 		{
 			gfx::Buffer buffer; uint32 revision = 0xFFFFFFFFu, count = 0;
+			// (each making of the buffer its own number: a buffer destroyed and made again comes back with the same id - the
+			// device reuses freed ids - so the id alone cannot tell a binding of the old one from the new)
+			uint64 serial = 0;
 			Vec3 center; f32 radius = 0.f;
 		};
 		InstancesGpu* InstancesFor(RenderingInstancedComponent* component, MeshGpu* mesh);
@@ -458,7 +494,8 @@ namespace p3d {
 		void DrawItemGeometry(gfx::CommandList* cl, const DrawItem &it, const bool culled = false);
 		// Big instanced sets (kCullInstances or more) culled instance by instance on the GPU (instance_cull.comp): for each
 		// set, a frame in flight's visible stream and indirect arguments; the view's frustum
-		struct InstanceCull { gfx::Buffer visible[3], args[3]; gfx::BindGroup group[3]; uint32 capacity = 0; uint64 seen = 0; };
+		struct InstanceCull { gfx::Buffer visible[3], args[3]; gfx::BindGroup group[3]; uint64 boundSerial[3] = { 0, 0, 0 }; uint32 capacity = 0; uint64 seen = 0; };
+		uint64 instanceSerials = 0;
 		std::unordered_map<uint64, InstanceCull> instanceCulls;     // (by its instances and its mesh: a stream for each level's mesh)
 		// (the levels of an instanced set drawn per instance this frame: each mesh's - its range, and whether its block's
 		// own level, the one that casts the shadow)
@@ -546,7 +583,7 @@ namespace p3d {
 		// The particles as the frame was prepared (PrepareParticles): the GPU-simulated systems' steps and every system's draw -
 		// their data uploaded, groups made - so their recording reads nothing of the systems
 		struct ParticleSimStep { GpuParticles* g = nullptr; f32 dd[28]; bool fresh = false; uint32 capacity = 0; };
-		struct ParticleDraw { bool half = false, additive = false; gfx::BindGroup group; f32 dd[20]; gfx::Buffer stream; uint64 ringAt = 0; uint32 n = 0; };
+		struct ParticleDraw { bool half = false, additive = false; gfx::BindGroup group; f32 dd[24]; gfx::Buffer stream; uint64 ringAt = 0; uint32 n = 0; };
 		std::vector<ParticleSimStep> particleSteps; std::vector<ParticleDraw> particleDraws;
 		void PrepareParticles();
 		void ForgetGpuParticles(GpuParticles &g);
@@ -635,6 +672,8 @@ namespace p3d {
 		// (a material's texture destroyed - remade: every group made with it forgotten too, the ones kept by its id above all -
 		// its id handed out again, a group found by it read the old one's view, destroyed)
 		void ForgetTexture(const gfx::Texture t);
+		void DropGroupsOf(const gfx::Texture t);     // (every bind group of this renderer that holds it, let go: ForgetTexture's, and for the views that share its textures)
+		SceneRenderer* shareFrom = nullptr;
 		uint32 textureEpoch = 0;     // (counted up by ForgetTexture)
 		gfx::BindGroup SurfaceGroupFor(const gfx::Pipeline layoutOf, const std::array<gfx::Texture, 5> &maps);
 		uint32 WriteLights(SceneGraph* scene, const View &view, const uint32 slot);
@@ -650,7 +689,7 @@ namespace p3d {
 		gfx::Pipeline SurfacePipeline(const PipelineKey &key);
 
 		gfx::Device* device;
-		gfx::Shader surfaceVS, surfaceFS, fullscreenVS, tonemapFS, shadowVS, depthOnlyFS, transmittanceFS, skyViewFS, skyFS, skyShFS, depthVS, gtaoFS, aoBlurFS, skyShSumFS, surfaceInstVS, depthInstVS, shadowInstVS, shadowAlphaVS, shadowInstAlphaVS, shadowAlphaFS, particleVS, particleFS, uiVS, uiFS, bloomDownFS, bloomUpFS, luminanceFS, reduceFS, adaptFS;
+		gfx::Shader surfaceVS, surfaceFS, fullscreenVS, tonemapFS, shadowVS, depthOnlyFS, transmittanceFS, skyViewFS, skyFS, skyShFS, depthVS, gtaoFS, aoBlurFS, skyShSumFS, surfaceInstVS, depthInstVS, shadowInstVS, shadowAlphaVS, shadowInstAlphaVS, shadowAlphaFS, particleVS, particleFS, uiVS, uiFS, bloomDownFS, bloomUpFS, luminanceFS, reduceFS, adaptFS, viewMipFS;
 		std::map<PipelineKey, gfx::Pipeline> surfacePipelines;
 		gfx::Pipeline tonemapPipeline, shadowPipeline, shadowInstPipeline, shadowAlphaPipeline, shadowInstAlphaPipeline;
 		std::map<uint32_t, gfx::BindGroup> shadowAlphaGroups;     // (by the caster's base colour map)
@@ -668,9 +707,24 @@ namespace p3d {
 		f32 shadowLightForward = 0.f, shadowLightDown = 1.f, shadowFloorY = 0.f;     // (the light's steepness; the lowest anything drawn reaches - how far a shadow can run)     // (the light's way along the view's: + away from the eye - a shadow runs down the cascades, - up them)
 		bool sunShadowOn = false;
 		// A point or spot light's shadow tile (a spot one, a point light six - a face of its cube each), this frame's
-		struct LocalTile { Matrix view, viewProjection; Vec3 position; f32 tanHalf = 1.f, nearZ = 0.1f, farZ = 1.f; bool ortho = false; f32 halfSize = 0.f; f32 softness = 1.f; };     // (softness: its light's ILightComponent::GetShadowSoftness, texels)
+		struct LocalTile { Matrix view, viewProjection; Vec3 position; f32 tanHalf = 1.f, nearZ = 0.1f, farZ = 1.f; bool ortho = false; f32 halfSize = 0.f; f32 softness = 1.f; bool used = false; };     // (softness: its light's ILightComponent::GetShadowSoftness, texels)
 		int rainTile = -1;     // (the local tile looking down round the eye while it rains: RainExposure)
 		std::vector<LocalTile> localTiles;
+		// Each local tile kept from frame to frame: a light holds its tiles while it casts (localOwner - the frame's
+		// preparing), and a tile is drawn again only when its matrix or what stands in its light is not what it was drawn
+		// with (localKept - the recording's alone)
+		IComponent* localOwner[64] = {};
+		struct KeptTile { Matrix viewProjection; uint64 casters = 0; bool drawn = false; };
+		KeptTile localKept[64];
+		uint32 localTilesUsed = 0;
+		gfx::Pipeline shadowClearPipeline; gfx::BindGroup shadowClearGroup; bool shadowAtlasDrawn = false;
+		// A view drawn beside another (a mirror, a screen in the scene - SceneView): the local lights' tiles are the
+		// same whoever looks, so it takes the other's - its tiles' matrices and places, and their depth copied from its
+		// atlas as that one last drew it - and draws only its own cascades. Each mirror of a car drew every lamp's
+		// shadow map again: two or three times the lamps' work a frame
+		SceneRenderer* shadowLender = nullptr; bool borrowing = false;
+		std::map<IComponent*, int> lastFirstTile; SceneGraph* lastLightsScene = nullptr;
+		gfx::Pipeline shadowCopyPipeline; gfx::BindGroup shadowCopyGroup; gfx::Texture shadowCopyFrom; gfx::Shader depthCopyFS;
 		gfx::Pipeline transmittancePipeline, skyViewPipeline, skyPipeline, skyShPipeline, skyShSumPipeline;
 		gfx::BindGroup transmittanceGroup, skyViewGroup, skyGroup, skyShGroup, skyShSumGroup;
 		gfx::Texture transmittance, skyView, skySH, skySHPartial;
@@ -718,6 +772,7 @@ namespace p3d {
 		gfx::Texture hdr, depth, msaaColor, hdrPrevious;
 		// The bones of this frame's skinned draws, one palette (a slot of it a frame in flight)
 		gfx::Buffer bonePalette; std::vector<Matrix> boneScratch; bool warnedBones = false;
+		std::unordered_map<const RenderingMesh*, uint32> sharedBoneBase;     // (a shared palette - RenderingMesh::BonesFrom - where this frame sent it)
 		gfx::Shader surfaceSkinVS, depthSkinVS, shadowSkinVS, shadowSkinAlphaVS;
 		gfx::Pipeline depthSkinPipeline, shadowSkinPipeline, shadowSkinAlphaPipeline;
 		gfx::Texture picture; uint32 outputWidth = 0, outputHeight = 0; f32 taaJitter[2] = { 0.f, 0.f };     // (the resolved picture at the view's size - hdr itself unless a render scale)
@@ -726,6 +781,8 @@ namespace p3d {
 		Vec4 lastSunDirection; Matrix lastViewProjection;     // (this frame's: where the sun is on the screen)
 		gfx::Texture taaTex[2], velocityTex; gfx::Shader velocityFS; gfx::Pipeline taaPipeline; gfx::Shader taaFS; gfx::BindGroup taaGroups[2]; gfx::Buffer taaData;
 		bool taaOn = true, taaHistory = false; uint32 taaFrame = 0; Matrix taaPreviousViewProjection;
+		f32 taaMotion = 0.15f;      // (this frame's share of the resolve where things move, at 60 Hz - taa.frag reactive.w; 0: a third, as it was)
+		f32 taaSharpen = 0.4f;     // (the finished picture sharpened after the resolve - tonemap.frag g4.w; 0 off)
 		Grade grade; f32 bloomThreshold = 1.f, bloomKnee = 0.5f; f32 bloomIntensity = 0.f, aoRadius = 1.f, aoStrength = 1.f, aoDirect = 0.2f;
 		VolumetricFog fog, fogNow;     // (the scene's, and this frame's - the sun's own where it has one)
 		// The asset effects, and each one compiled (by its source): its pipeline, its parameters' order and defaults, its
@@ -762,6 +819,7 @@ namespace p3d {
 		f32 meterFrom = 0.f, meterDepth = 0.f;     // (SetExposureMeterFrom, and this frame's depth of it - 0: none)
 		bool keepPicture = false;            // (SetKeepPicture)
 		uint32 notDrawnYet = 0;     // (the last frame's visible surfaces whose pipelines were not ready)
+		uint32 texturesHeld = 0;    // (the frame's visible surfaces drawn with, or held back for, a map not made yet)
 		bool probesOn = true; uint32 probeFilterSlot = UINT32_MAX;     // (the block of the one seen this frame)
 		gfx::Texture probeAtlas, probeFaces[6], probeFaceLdr;
 		gfx::Shader probeFilterFS; gfx::Pipeline probeFilterPipeline; gfx::BindGroup probeFilterGroup;
@@ -773,6 +831,7 @@ namespace p3d {
 		bool reflectionsOn = true, hdrPreviousMade = false; f32 reflectionReach = 150.f; uint32 reflectionSteps = 48;        // (the scene drawn 4x multisampled - transient, on tile memory - resolved into hdr)
 		uint32 targetWidth = 0, targetHeight = 0;
 		uint64 frameNumber = 0;
+		uint32 frameDataNext = 0;     // (the next Render's FrameData slot - kFrameDataSlots of them)
 		std::unordered_map<IGeometry*, MeshGpu> meshes;
 		// What a mesh is drawn with, kept from frame to frame while its material, geometry and textures are the same:
 		// the scene's tens of thousands of meshes are not looked up, cast and matched to pipelines every frame
@@ -801,6 +860,7 @@ namespace p3d {
 			bool sided = false;        // (two-sided, its faces back to back: drawn one-sided from its mesh's `sided` indices - SidedFor)
 			bool wantsCut = false;     // (drawn mid crossfade: its cut pipelines made though it cuts nothing)
 			Texture* maps[5] = { nullptr, nullptr, nullptr, nullptr, nullptr }; uint32 mapRevisions[5] = { 0, 0, 0, 0, 0 };     // (colour, normal, metal-rough, emission, height)
+			uint32 viewTexGen = 0;     // (the SceneViews' pictures as they were when its group was made - SetViewTexture)
 			gfx::Pipeline pipeline, pipelineInstanced; gfx::BindGroup group; gfx::Texture baseMap;
 			uint32 textureEpoch = 0;     // (SceneRenderer::textureEpoch when its group and baseMap were made: a texture forgotten since, made again)
 			bool texturesPending = false;     // (its group or baseMap made with a fallback for a map not made yet: made again once it is)
@@ -813,10 +873,14 @@ namespace p3d {
 		// (a second view of the scene - a SceneView: a mirror, a scope - finds its meshes' records in its own table and leaves
 		// the meshes' pointer to the main view's)
 		void SetSecondaryView(const bool on) { secondaryView = on; }
+		// (a view's mip chain has been made at least once: View::mipped holds a whole picture - SceneView shows it from then)
+		bool ViewMipsMade() const { return viewMipsMade; }
 		// every two-sided mesh of the scene worked out ahead, within budgetMs: how many are still to do (SceneRenderer.cpp)
 		static size_t PrepareMeshes(SceneGraph* scene, const f64 budgetMs);
 	private:
 		bool secondaryView = false;
+		gfx::Pipeline viewMipPipeline; gfx::Format viewMipFormat = gfx::Format::Unknown;
+		bool viewMipsMade = false;
 		std::unordered_map<RenderingMesh*, MeshDraw> meshDraws;     // (its nodes stay where they are: RenderingMesh::drawRecord points at them)
 		uint32 meshDrawGeneration = 0;     // (unique to this renderer and this table: a mesh's drawRecord from another, or from before a clear, is not used)
 		static uint32 NewDrawGeneration();

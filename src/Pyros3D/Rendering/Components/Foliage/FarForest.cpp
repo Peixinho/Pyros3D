@@ -50,6 +50,7 @@ namespace p3d {
 			// views round its direction blended, lit by the scene as it is (ShaderUsage::Impostor)
 			std::string octAlbedo, octNormal;
 			f32 octFrames = 0.f, octRadius = 0.f, octCentre = 0.f;
+			bool octSphere = false, octDepth = false;     // (as the bake answered: "sphere", "depth" - its atlas's layout)
 		};
 
 		// One tree of the far forest, in the world (the forest's own object is at the origin).
@@ -232,6 +233,7 @@ namespace p3d {
 				const json &oc = k["octahedral"];
 				kd.octAlbedo = oc.value("albedo", std::string()); kd.octNormal = oc.value("normal", std::string());
 				kd.octFrames = oc.value("frames", 8.f); kd.octRadius = oc.value("radius", 0.f); kd.octCentre = oc.value("centre", 0.f);
+				kd.octSphere = oc.value("sphere", false); kd.octDepth = oc.value("depth", false);
 				if (kd.octAlbedo.empty() || kd.octNormal.empty() || kd.octRadius <= 0.f) kd.octAlbedo.clear();
 			}
 			if (k.contains("impostor") && k["impostor"].is_object())
@@ -386,6 +388,8 @@ namespace p3d {
 					| ShaderUsage::InstancedRendering | ShaderUsage::InstancedColor | ShaderUsage::Impostor));
 				if (std::shared_ptr<Texture> tex = Texture::LoadShared(assetRoot + "/" + kd.octAlbedo, TextureType::Texture, true, true)) mat->SetColorMap(tex);
 				if (std::shared_ptr<Texture> tex = Texture::LoadShared(assetRoot + "/" + kd.octNormal, TextureType::Texture, true, true)) mat->SetNormalMap(tex);
+				mat->SetImpostorFullSphere(kd.octSphere);
+				mat->SetImpostorDepth(kd.octDepth);
 				mat->SetImpostor(kd.octFrames, kd.octRadius, kd.octCentre);
 				mat->SetAlphaCutoff(0.5f);
 				mat->SetCullFace(CullFace::DoubleSided);

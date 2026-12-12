@@ -165,7 +165,12 @@ vec4 ScreenReflection(vec3 p, vec3 r, float roughness, float NoV)
 	// (the steps' offset turned each frame, and only a quarter of a step from pixel to pixel: a pixel's own whole offset
 	// made the hits a checkerboard the temporal resolve's sharpening turned to a frost along every reflection; one offset
 	// for all of them, rings)
-	float jitter = fract(0.5 + uShadow.reflections.w * 0.61803398875 + 0.25 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))));
+	// (... and held still, not turned each frame, now that every crossing is refined to where the ray met the picture: the
+	// steps' offset no longer decides where the hit lands, only which thin thing a ray may step over - and turned each
+	// frame, a wet road beside a lit car found the lamp one frame and the dark beside it the next: its reflections
+	// flickering, the more the lower the frame rate. uFrame.frame.w 15: PYROS_RENDERER_DEBUG=ssrturn, as it was)
+	float turn = uFrame.frame.w == 15.0 ? uShadow.reflections.w * 0.61803398875 : 0.0;
+	float jitter = fract(0.5 + turn + 0.25 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))));
 	float prevT = 0.0, hitT = -1.0, hitOver = 0.0;
 	bool prevInFront = true;
 	// (the steps over the part of the ray the screen shows, not all its reach: a ray that leaves the screen after a
@@ -195,7 +200,12 @@ vec4 ScreenReflection(vec3 p, vec3 r, float roughness, float NoV)
 		// was a pillar, every ray under it that went behind it taken for one that met it; the steps are close enough now)
 		float thickness = (0.12 + rayDepth * 0.025) * (gSurfaceMirror > 0.0 ? 3.0 : 1.0);     // (a mirror's glancing rays pass behind things at a slant: thicker)
 		bool behind = rayDepth > sceneDepth + 0.02 + rayDepth * 0.003;     // (the depth's own precision, wider far off)
-		if (behind && prevInFront && rayDepth < sceneDepth + thickness)
+		// (the crossing looked for wherever the ray went behind the picture, not only where this step landed within a
+		// thing's thickness of it: a glancing ray - a wet road's - goes metres deeper each step, steps clean over a fence
+		// or a post, and lands far behind it; only the steps that happened to land just behind were hits - the fence
+		// mirrored in bands, a step's width each. Refined to the crossing, the ray is at the thing's face there if it met
+		// it, and far behind it still if it only passed its outline: the thickness asked there, below)
+		if (behind && prevInFront)
 		{
 			// (the crossing refined: halve between the last step in front and this one)
 			float lo = prevT, hi = t;
@@ -206,11 +216,14 @@ vec4 ScreenReflection(vec3 p, vec3 r, float roughness, float NoV)
 				float md = DepthDistance(texelFetch(sampler2D(uSceneDepth, uLinearClamp), ivec2(muv * vec2(size)), 0).r);
 				if (RAY_DEPTH(m) > md) hi = m; else lo = m;
 			}
-			hitT = hi;
 			// (how far behind the picture it ended, of the thickness it may: the nearer the edge of what it may, the less sure)
 			float hd = DepthDistance(texelFetch(sampler2D(uSceneDepth, uLinearClamp), ivec2(mix(s0, s1, hi) * vec2(size)), 0).r);
-			hitOver = clamp((RAY_DEPTH(hi) - hd) / thickness, 0.0, 1.0);
-			break;
+			if (RAY_DEPTH(hi) < hd + thickness)
+			{
+				hitT = hi;
+				hitOver = clamp((RAY_DEPTH(hi) - hd) / thickness, 0.0, 1.0);
+				break;
+			}
 		}
 		prevInFront = !behind;
 		prevT = t;
@@ -509,6 +522,56 @@ vec3 ProbeReflection(vec3 p, vec3 r, float roughness, out float cover)
 }
 
 // What a surface is, for the light: filled from the material's maps, then by a custom material's own Surface()
+// A road's surface made where it is (SetGrain 1): stones, each its own grey, set in darker bitumen - 7 mm ones, 3 cm patches of
+// them lighter and darker, and a slow mottle half a metre across. Each size fades out as it passes under a pixel (what a
+// pixel covers of the ground, the long way - seen flat, far more than its width), to its mean: never a shimmer, and the
+// road's tone the same near and far. Returns the tone (about 1) and the surface's slope in x and z
+float GrainHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float GrainNoise(vec2 p)
+{
+	vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(GrainHash(i), GrainHash(i + vec2(1.0, 0.0)), f.x), mix(GrainHash(i + vec2(0.0, 1.0)), GrainHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+vec2 GrainStones(vec2 p)     // (x: the stone's own tone 0..1, y: 1 on a stone .. 0 in the bitumen between)
+{
+	vec2 i = floor(p), f = fract(p);
+	float best = 8.0, tone = 0.5;
+	for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+	{
+		vec2 c = vec2(x, y);
+		float h = GrainHash(i + c);
+		vec2 o = c + vec2(h, fract(h * 57.31)) - f;
+		float d = dot(o, o) * (0.6 + 0.8 * fract(h * 13.7));     // (stones of unlike sizes)
+		if (d < best) { best = d; tone = fract(h * 91.7); }
+	}
+	return vec2(tone, 1.0 - smoothstep(0.08, 0.3, best));
+}
+vec3 AsphaltGrain(vec3 world, vec3 ng)
+{
+	vec2 p = world.xz;
+	float fw = max(length(dFdx(p)), length(dFdy(p)));
+	float fine = 1.0 - smoothstep(0.0025, 0.009, fw), mid = 1.0 - smoothstep(0.012, 0.045, fw), wide = 1.0 - smoothstep(0.2, 0.8, fw);
+	float tone = 1.0, height = 0.0;
+	if (fine > 0.0)
+	{
+		vec2 st = GrainStones(p / 0.007);
+		tone *= 1.0 + fine * (mix(0.62, 0.8 + 0.75 * st.x * st.x, st.y) - 0.93);
+		height += fine * st.y * 0.0012;
+	}
+	if (mid > 0.0)
+	{
+		float m = GrainNoise(p / 0.03) * 0.6 + GrainNoise(p / 0.011 + 17.0) * 0.4;
+		tone *= 1.0 + mid * (m - 0.5) * 0.3;
+		height += mid * m * 0.0025;
+	}
+	tone *= 1.0 + wide * ((GrainNoise(p / 0.45) * 0.6 + GrainNoise(p / 2.3 + 5.0) * 0.4) - 0.5) * 0.16;
+	// (the slope from the height's own change across the pixel: metres of height per metre of ground)
+	vec2 dpx = dFdx(p), dpy = dFdy(p);
+	float hx = dFdx(height), hy = dFdy(height), det = dpx.x * dpy.y - dpx.y * dpy.x;
+	vec2 slope = abs(det) > 1e-12 ? vec2(hx * dpy.y - hy * dpx.y, hy * dpx.x - hx * dpy.x) / det : vec2(0.0);
+	return vec3(tone, -clamp(slope, vec2(-1.5), vec2(1.5)));
+}
+
 struct SurfaceData
 {
 	vec3 position, normal, view;   // world: the shading normal (Surface() may change it), toward the eye
@@ -537,8 +600,10 @@ layout(location = 8) flat in vec3 vImpostorZ;
 vec3 ImpostorView(vec2 cell, float n)
 {
 	vec2 e = cell / (n - 1.0) * 2.0 - 1.0;
-	// (a full sphere's atlas - uvTransform.w 2: the octahedron, its lower half folded out to the corners)
-	if (uDraw.uvTransform.w > 1.5)
+	// (a full sphere's atlas - uvTransform.w 2: the octahedron, its lower half folded out to the corners. The depth
+	// layout's 4 taken off first: tested as w > 1.5, a half sphere's atlas with depth - w 5 - was read as a whole one,
+	// every pixel looking up the wrong view - GT3's oaks a sliver each, "all culled")
+	if (uDraw.uvTransform.w - (uDraw.uvTransform.w > 3.5 ? 4.0 : 0.0) > 1.5)
 	{
 		vec3 v = vec3(e.x, 1.0 - abs(e.x) - abs(e.y), e.y);
 		if (v.y < 0.0) v.xz = (1.0 - abs(v.zx)) * vec2(v.x >= 0.0 ? 1.0 : -1.0, v.z >= 0.0 ? 1.0 : -1.0);
@@ -548,17 +613,46 @@ vec3 ImpostorView(vec2 cell, float n)
 	return normalize(vec3(tx, 1.0 - abs(tx) - abs(ty), ty));
 }
 // This fragment as the view `cell` saw it: its albedo (a coverage) and normal (a the crown's own occlusion), read where
-// its point on the quad falls in that view's picture
-void ImpostorRead(vec2 cell, float n, float radius, out vec4 albedo, out vec4 normal)
+// what lies along `ray` (from this point of the quad to the eye, the tree's frame) falls in that view's picture.
+// (Not where the point itself falls, dropped straight onto the view: three views each read so showed three different
+// leaves at one pixel - the blend a ghosting, the tree swimming as the eye moved. The point is slid along the ray onto the
+// view's plane through the centre, and - the depth layout - on along it to the depth that view saw there: the three
+// read the same leaf. Kvyverse's "Octahedral Tree Impostors", after Ryan Brucks' virtual frame projection)
+void ImpostorRead(vec2 cell, float n, float radius, vec3 ray, bool depthLayout, out vec4 albedo, out vec4 normal)
 {
 	vec3 d = ImpostorView(cell, n);
 	vec3 up0 = abs(d.y) > 0.999 ? vec3(0.0, 0.0, -1.0) : vec3(0.0, 1.0, 0.0);
 	vec3 r = normalize(cross(up0, d)), u = cross(d, r);
-	vec2 inView = vec2(dot(vImpostorPoint, r), dot(vImpostorPoint, u)) / radius * 0.5 + 0.5;
-	vec2 uv = (cell + vec2(clamp(inView.x, 0.0, 1.0), 1.0 - clamp(inView.y, 0.0, 1.0))) / n;     // (rows from the top)
-	albedo = texture(sampler2D(uBaseColorMap, uMaterialSampler), uv);
-	normal = texture(sampler2D(uNormalMap, uMaterialSampler), uv);
+	float rd = max(dot(ray, d), 0.05);     // (a view seen edge on: held - the slide would run off to infinity)
+	vec3 p = vImpostorPoint - ray * (dot(vImpostorPoint, d) / rd);
+	vec2 inView = vec2(dot(p, r), dot(p, u)) / radius * 0.5 + 0.5;
+	// (the mip level from where the plane put it: the depth's shift jumps at a leaf's edge, and its derivatives there
+	// would pick a blurred level - a fringe round every leaf)
+	vec2 uv0 = (cell + vec2(inView.x, 1.0 - inView.y)) / n;     // (rows from the top)
+	vec2 gx = dFdx(uv0), gy = dFdy(uv0);
+	// (each read held half a texel inside its own view: filtered across the edge it took the next view's picture)
+	float edge = 0.5 * n / float(textureSize(sampler2D(uBaseColorMap, uMaterialSampler), 0).x);
+	if (depthLayout)
+	{
+		// The depth that view saw there (B: 0.5 its plane, 0 and 1 1.1 radii toward it and away): a surface h above the
+		// plane is met by the ray off * h / 2R further on - h / 2R = (0.5 - depth) * 1.1. One step: read at the plane's
+		// guess, moved once (the empty texels hold the nearest leaf's depth - the bake - so it goes on past the outline)
+		float depth = textureGrad(sampler2D(uNormalMap, uMaterialSampler), (cell + clamp(vec2(inView.x, 1.0 - inView.y), edge, 1.0 - edge)) / n, gx, gy).b;
+		inView += vec2(dot(ray, r), dot(ray, u)) / rd * ((0.5 - depth) * 1.1);
+	}
+	vec2 uv = (cell + clamp(vec2(inView.x, 1.0 - inView.y), edge, 1.0 - edge)) / n;
+	albedo = textureGrad(sampler2D(uBaseColorMap, uMaterialSampler), uv, gx, gy);
+	normal = textureGrad(sampler2D(uNormalMap, uMaterialSampler), uv, gx, gy);
 	if (any(lessThan(inView, vec2(0.0))) || any(greaterThan(inView, vec2(1.0)))) albedo.a = 0.0;
+}
+// A view's normal, in the tree's frame: the depth layout's octahedral RG (y the pole), or the older atlases' RGB
+vec3 ImpostorNormal(vec4 t, bool depthLayout)
+{
+	if (!depthLayout) return t.xyz * 2.0 - 1.0;
+	vec2 o = t.xy * 2.0 - 1.0;
+	float y = 1.0 - abs(o.x) - abs(o.y);
+	if (y < 0.0) o = (1.0 - abs(o.yx)) * vec2(o.x >= 0.0 ? 1.0 : -1.0, o.y >= 0.0 ? 1.0 : -1.0);
+	return vec3(o.x, y, o.y);     // (not normalized: blended first, normalized once)
 }
 #endif
 
@@ -654,6 +748,117 @@ vec2 ParallaxUV(vec3 n, vec3 p, vec2 uv, vec3 toEye, float depth)
 	float w = after / min(after - before, -1e-5);
 	return mix(cur, prev, clamp(w, 0.0, 1.0));
 }
+
+// Wear (GenericShaderMaterial::SetWearMap): what a surface has been through - dents, scratches, its outer layer worn
+// through, marks left on it - kept in a grid over the object in its own frame, every cell four amounts (0..1):
+//   r  dented   g  scratched   b  worn through to what is under it   a  marked
+// The grid is a float picture (read in the height map's place: a worn surface has no parallax), its horizontal layers
+// side by side, x across each, z down; its last row says where it lies and how it looks:
+//   texel 0  its least corner (xyz), its cells across x (w)      texel 1  its size (xyz), its layers up y (w)
+//   texel 2  what is under (linear rgb), the dents' depth (w, m)   texel 3  a mark's colour (rgb), what is under's roughness (w)
+//   texel 4  the way scratches run (xyz, object frame), how far apart (w, m)   texel 5  a scratch's colour (rgb)
+// Shading only: the surface keeps its shape - a dent is the way its slope, and its folds, turn the light and its reflections.
+float gWearCoat = 1.0;           // (how much of the clear coat is left over this point)
+vec3 gWearTilt = vec3(0.0);      // (the dents' slope, world - the coat's normal turned with the surface's)
+float WearHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float WearNoise(vec2 p)
+{
+	vec2 i = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(WearHash(i), WearHash(i + vec2(1.0, 0.0)), f.x), mix(WearHash(i + vec2(0.0, 1.0)), WearHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+// (sharp-crested: folds, creases)
+float WearRidge(vec2 p) { return 1.0 - abs(2.0 * WearNoise(p) - 1.0); }
+// (c in cells - a cell's middle at .5; each layer read filtered across x and z, the two layers either side mixed)
+vec4 WearAt(vec3 c, vec3 N, vec2 size)
+{
+	c = clamp(c, vec3(0.5), N - 0.5);
+	float y = c.y - 0.5, y0 = floor(y), fy = y - y0;
+	float y1 = min(y0 + 1.0, N.y - 1.0);
+	vec4 a = textureLod(sampler2D(uHeightMap, uLinearClamp), vec2(y0 * N.x + c.x, c.z) / size, 0.0);
+	vec4 b = textureLod(sampler2D(uHeightMap, uLinearClamp), vec2(y1 * N.x + c.x, c.z) / size, 0.0);
+	return mix(a, b, fy);
+}
+vec3 WearToWorld(vec3 v) { return vec3(dot(uDraw.normalRows[0].xyz, v), dot(uDraw.normalRows[1].xyz, v), dot(uDraw.normalRows[2].xyz, v)); }
+void Wear(inout SurfaceData s, inout vec3 n, vec3 ng)
+{
+	ivec2 ts = textureSize(sampler2D(uHeightMap, uLinearClamp), 0);
+	int H = ts.y - 1;
+	if (H < 1 || ts.x < 6) return;
+	vec4 h0 = texelFetch(sampler2D(uHeightMap, uLinearClamp), ivec2(0, H), 0);
+	vec4 h1 = texelFetch(sampler2D(uHeightMap, uLinearClamp), ivec2(1, H), 0);
+	vec4 h2 = texelFetch(sampler2D(uHeightMap, uLinearClamp), ivec2(2, H), 0);
+	vec4 h3 = texelFetch(sampler2D(uHeightMap, uLinearClamp), ivec2(3, H), 0);
+	vec4 h4 = texelFetch(sampler2D(uHeightMap, uLinearClamp), ivec2(4, H), 0);
+	vec4 h5 = texelFetch(sampler2D(uHeightMap, uLinearClamp), ivec2(5, H), 0);
+	vec3 N = vec3(floor(h0.w + 0.5), floor(h1.w + 0.5), float(H));
+	if (N.x < 1.0 || N.y < 1.0) return;
+	vec3 lo = h0.xyz;
+	vec3 cell = max(h1.xyz / N, vec3(1e-4));
+	// (the point in the object's own frame: the model's inverse - its normal rows are the inverse's transpose)
+	vec3 d = vWorldPosition - uDraw.model[3].xyz;
+	vec3 o = d.x * uDraw.normalRows[0].xyz + d.y * uDraw.normalRows[1].xyz + d.z * uDraw.normalRows[2].xyz;
+	vec3 c = (o - lo) / cell;
+	vec4 w = clamp(WearAt(c, N, vec2(ts)), 0.0, 1.0);
+	if (w.r + w.g + w.b + w.a < 0.004) return;
+	// (a frame in the object along its scratches: u along them, v and t across)
+	vec3 sd = dot(h4.xyz, h4.xyz) > 1e-6 ? normalize(h4.xyz) : vec3(0.0, 0.0, 1.0);
+	vec3 ax = abs(sd.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+	vec3 sv = normalize(cross(sd, ax)), st = cross(sd, sv);
+	float u = dot(o, sd), v = dot(o, ax - sd * dot(ax, sd)) , t = dot(o, cross(sd, ax));
+	vec3 coatTilt = vec3(0.0);
+	float dent = w.r;
+	if (dent > 0.003)
+	{
+		// (the dent's slope: how fast its depth changes, a cell's half either way - turned into the world, along the surface)
+		const float e = 0.5;
+		vec3 g = vec3(WearAt(c + vec3(e, 0.0, 0.0), N, vec2(ts)).r - WearAt(c - vec3(e, 0.0, 0.0), N, vec2(ts)).r,
+			WearAt(c + vec3(0.0, e, 0.0), N, vec2(ts)).r - WearAt(c - vec3(0.0, e, 0.0), N, vec2(ts)).r,
+			WearAt(c + vec3(0.0, 0.0, e), N, vec2(ts)).r - WearAt(c - vec3(0.0, 0.0, e), N, vec2(ts)).r) / (2.0 * e * cell);
+		// (and folded: sheet pushed in creases - sharp-crested folds a few cm apart, across the push, the deeper the more)
+		vec2 q = vec2(u * 9.0 + v * 3.0, (v + t) * 14.0);
+		const float k = 0.04;
+		float r0 = WearRidge(q) + 0.5 * WearRidge(q * 2.3 + 7.1);
+		float ru = WearRidge(q + vec2(k, 0.0)) + 0.5 * WearRidge((q + vec2(k, 0.0)) * 2.3 + 7.1);
+		float rv = WearRidge(q + vec2(0.0, k)) + 0.5 * WearRidge((q + vec2(0.0, k)) * 2.3 + 7.1);
+		vec3 fold = (sd * 9.0 * (ru - r0) + (sv + st) * 14.0 * (rv - r0)) / k * 0.012;
+		vec3 tilt = WearToWorld(g * h2.w + fold * smoothstep(0.05, 0.5, dent) * (0.4 + dent));
+		tilt -= ng * dot(tilt, ng);
+		float tl = length(tilt);
+		if (tl > 1.2) tilt *= 1.2 / tl;
+		n = normalize(n + tilt);
+		coatTilt = tilt;
+		s.normal = n;
+	}
+	// (scratched: crisp lines along their way, broken along their run - more of them the more it was scratched; the
+	// coat round them dulled a little. Lines finer than a pixel: their share, as a sheen)
+	float sp = max(h4.w, 1e-4);
+	float lv = (v + t * 0.6) / sp;
+	float sc = w.g;
+	float lines = WearNoise(vec2(lv, u * 6.0)) * 0.7 + WearNoise(vec2(lv * 2.7 + 13.0, u * 2.5)) * 0.3;
+	float scratch = smoothstep(0.0, 0.04, lines - (1.0 - 0.32 * sc)) * step(0.02, sc);
+	float fine = clamp(fwidth(lv) - 0.5, 0.0, 1.0);
+	scratch = mix(scratch, sc * 0.12, fine);
+	s.roughness = mix(s.roughness, max(s.roughness, 0.3), sc * 0.6);
+	s.albedo = mix(s.albedo, h5.rgb, scratch);
+	s.roughness = mix(s.roughness, 0.55, scratch);
+	// (worn through: patches of what is under it with ragged, sharp edges - and round them a lighter rim, the layer's
+	// broken edge)
+	float wear = w.b * 1.5 - 0.6 * WearNoise(vec2(u, v + t) * 30.0) - 0.25 * WearNoise(vec2(u, v + t) * 90.0) - 0.1;
+	float off = smoothstep(0.0, 0.025, wear);
+	float rim = smoothstep(-0.06, -0.01, wear) * (1.0 - off) * step(0.02, w.b);
+	s.albedo = mix(s.albedo, h5.rgb, rim * 0.8);
+	s.albedo = mix(s.albedo, h2.rgb, off);
+	s.metallic = mix(s.metallic, 0.0, max(off, rim));
+	s.roughness = mix(s.roughness, h3.w, off);
+	// (marked: streaks along the scratches' way - rubber, another's paint - crisp-edged, dull)
+	float streak = WearNoise(vec2(u * 4.0, (v + t) * 28.0)) + 0.35 * WearNoise(vec2(u * 15.0, (v + t) * 70.0));
+	float mk = smoothstep(0.0, 0.05, streak - (1.25 - 0.9 * w.a)) * step(0.02, w.a);
+	s.albedo = mix(s.albedo, h3.rgb, mk * 0.95);
+	s.roughness = mix(s.roughness, 0.85, mk);
+	gWearCoat = clamp(1.0 - 0.25 * sc - 0.6 * scratch - off - rim - 0.8 * mk, 0.0, 1.0);
+	gWearTilt = coatTilt;
+}
 #endif
 
 // The sky's radiance toward a point - just above the horizon where the point is below it, as the air in front of the
@@ -690,7 +895,7 @@ void main()
 #define MAP(t) textureGrad(sampler2D(t, uMaterialSampler), uv, gx, gy)
 	vec4 base = MAP(uBaseColorMap) * uDraw.baseColor * vTint;
 	vec3 n = ng;
-	if (uDraw.surface.w > 0.5)
+	if (mod(uDraw.surface.w, 2.0) > 0.5)
 	{
 		vec3 m = MAP(uNormalMap).xyz * 2.0 - 1.0;
 		// (a map in BC5 - two channels, its blue read as 0: z made again from x and y. No normal map points straight in)
@@ -706,7 +911,9 @@ void main()
 		float N = uDraw.uvTransform.z, radius = uDraw.uvTransform.x;
 		// (every division and normalize guarded: MoltenVK and Dawn compile with fast math, where a normalize of nothing is
 		// not a number - and one such pixel, through the bloom and the exposure, blacked the whole frame)
-		bool sphere = uDraw.uvTransform.w > 1.5;
+		// (uvTransform.w: 1 the upper half, 2 the full sphere; + 4 the depth layout - GenericShaderMaterial::SetImpostorDepth)
+		bool depthLayout = uDraw.uvTransform.w > 3.5;
+		bool sphere = uDraw.uvTransform.w - (depthLayout ? 4.0 : 0.0) > 1.5;
 		vec3 w = vec3(vImpostorEye.x, sphere ? vImpostorEye.y : max(vImpostorEye.y, 0.0), vImpostorEye.z);
 		float wl = abs(w.x) + abs(w.y) + abs(w.z);
 		w = wl > 1e-6 ? w / wl : vec3(0.0, 1.0, 0.0);
@@ -724,16 +931,25 @@ void main()
 		vec2 ca, cb, cc; vec3 wt;
 		if (f.x + f.y < 1.0) { ca = c0; cb = c0 + vec2(1.0, 0.0); cc = c0 + vec2(0.0, 1.0); wt = vec3(1.0 - f.x - f.y, f.x, f.y); }
 		else { ca = c0 + vec2(1.0); cb = c0 + vec2(1.0, 0.0); cc = c0 + vec2(0.0, 1.0); wt = vec3(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x); }
+		// (the ray from this point of the quad to the eye - the eye where the tree's units have it, vImpostorEye)
+		vec3 ray = vImpostorEye - vImpostorPoint;
+		float rl = dot(ray, ray);
+		ray = rl > 1e-12 ? ray * inversesqrt(rl) : vec3(0.0, 1.0, 0.0);
 		vec4 a0, n0, a1, n1, a2, n2;
-		ImpostorRead(ca, N, radius, a0, n0); ImpostorRead(cb, N, radius, a1, n1); ImpostorRead(cc, N, radius, a2, n2);
-		vec4 albedo = a0 * wt.x + a1 * wt.y + a2 * wt.z;
-		vec4 nrm = n0 * wt.x + n1 * wt.y + n2 * wt.z;
-		base = vec4(albedo.rgb, albedo.a) * uDraw.baseColor * vTint;
+		ImpostorRead(ca, N, radius, ray, depthLayout, a0, n0); ImpostorRead(cb, N, radius, ray, depthLayout, a1, n1); ImpostorRead(cc, N, radius, ray, depthLayout, a2, n2);
+		// Each view counted by its weight and by how much of it is there: where one view has a leaf and the next only the
+		// space round it, the leaf's colour and normal - not a third of the way to the empty texels' (dark fringes)
+		vec3 k = vec3(a0.a, a1.a, a2.a) * wt;
+		float cover = k.x + k.y + k.z;
+		float kn = 1.0 / max(cover, 1e-4);
+		vec3 albedo = (a0.rgb * k.x + a1.rgb * k.y + a2.rgb * k.z) * kn;
+		base = vec4(albedo, cover) * uDraw.baseColor * vTint;
 		// (its normal baked in the tree's own frame: turned as the tree is)
-		vec3 nw = mat3(vImpostorX, vImpostorY, vImpostorZ) * (nrm.xyz * 2.0 - 1.0);
+		vec3 nb = ImpostorNormal(n0, depthLayout) * k.x + ImpostorNormal(n1, depthLayout) * k.y + ImpostorNormal(n2, depthLayout) * k.z;
+		vec3 nw = mat3(vImpostorX, vImpostorY, vImpostorZ) * nb;
 		float nwl = dot(nw, nw);
 		n = nwl > 1e-8 ? nw * inversesqrt(nwl) : vImpostorY;     // (three views' normals cancelling out: up)
-		impostorOcclusion = nrm.a;
+		impostorOcclusion = cover > 1e-4 ? (n0.a * k.x + n1.a * k.y + n2.a * k.z) * kn : 1.0;
 		// (a level of detail handing over - wet.w, alphacut.frag's dither: an impostor is in no prepass, so here)
 		if (uDraw.wet.w != 0.0)
 		{
@@ -757,6 +973,22 @@ void main()
 	Surface(s);
 	gSurfaceMirror = s.reflection;
 #else
+	// A ground's grain (GenericShaderMaterial::SetGrain - 1 asphalt), where it lies in the world: the picture's colour kept
+	// as its tone, its stray colours (a road is grey: a picture stretched over metres carries its compression as pink and
+	// green patches) mostly taken out
+	// (worn: GenericShaderMaterial::SetWearMap, surface.w past 2048)
+	if (uDraw.surface.w >= 2048.0) Wear(s, n, ng);
+	if (mod(uDraw.surface.w, 2048.0) >= 512.0)
+	{
+		vec3 g = AsphaltGrain(vWorldPosition, ng);     // (x its tone about 1, yz its slope)
+		float l = dot(s.albedo, vec3(0.2126, 0.7152, 0.0722));
+		float mx = max(s.albedo.r, max(s.albedo.g, s.albedo.b)), mn = min(s.albedo.r, min(s.albedo.g, s.albedo.b));
+		float painted = smoothstep(0.2, 0.45, (mx - mn) / max(mx, 1e-4));     // (a painted road - a red pit lane - keeps its colour)
+		s.albedo = mix(vec3(l), s.albedo, mix(0.3, 1.0, painted)) * g.x;
+		s.roughness = clamp(s.roughness * (1.0 + 0.25 * (1.0 - g.x)), 0.0, 1.0);
+		n = normalize(n + vec3(g.y, 0.0, g.z) * smoothstep(0.5, 0.9, ng.y));
+		s.normal = n;
+	}
 	// Wet (GenericShaderMaterial::SetWetness): a soaked surface is darker - water fills its pores, so less light comes
 	// back out of it - and glossier, a film over it. Its puddles: of what faces up, a share lies under still water -
 	// fixed in the world, not on the texture - a mirror there, its bumps gone, and the ground under it darker still.
@@ -770,6 +1002,7 @@ void main()
 	// the last frame's sky over every hillside in the rain)
 	float bladeLean = clamp(uDraw.wind.w, 0.0, 1.0);
 	if (bladeLean > 0.0) wetness.y = 0.0;
+	float wetFilm = 0.0;     // (how much of the surface is under a film of water: its own reflection, below)
 	if (wetness.x > 0.0 || wetness.y > 0.0)
 	{
 		float wet = wetness.x;
@@ -789,7 +1022,15 @@ void main()
 			wet = max(wet, puddle);
 		}
 		s.albedo *= mix(1.0, mix(0.55, 0.8, bladeLean), wet * (1.0 - s.metallic));
-		s.roughness = mix(s.roughness, min(s.roughness, 0.12), wet * (1.0 - bladeLean));
+		// (the film uneven over the ground: glassy where the water stands a little deeper, duller where the surface's grain
+		// shows through it - patches a metre or so across. One smoothness all over, a wet road was a sheet of glass)
+		float film = 0.07 + 0.2 * smoothstep(0.25, 0.8, GrainNoise(vWorldPosition.xz / 0.9) * 0.65 + GrainNoise(vWorldPosition.xz / 0.21 + 3.0) * 0.35) * smoothstep(0.5, 0.9, ng.y);
+		s.roughness = mix(s.roughness, min(s.roughness, film), wet * (1.0 - bladeLean));
+		wetFilm = wet * (1.0 - bladeLean);
+		// (the film lies over the ground's grain - water fills between a road's stones: what it mirrors, it mirrors off
+		// its own level face. Off each stone's own tilt, a tail lamp's reflection was a scatter of red points)
+		n = normalize(mix(n, ng, 0.85 * wetFilm * smoothstep(0.5, 0.9, ng.y)));
+		s.normal = n;
 	}
 #endif
 #ifndef NOCUT
@@ -834,9 +1075,26 @@ void main()
 	n = normalize(s.normal);
 	vec3 v = s.view;
 	float roughness = clamp(s.roughness, 0.045, 1.0);
+	// Specular anti-aliasing (Kaplanyan & Hoffman 2016, as Filament has it): where the normal turns more within a pixel
+	// than the highlight is wide - a normal map's fine grain, a tight curve, seen small - the highlight widened to what
+	// the pixel covers. A glossy grain caught a lamp in single pixels, a new one each frame: the cockpit near a track's
+	// lights glittered, TAA only blurring it, FXAA or none showing it ("depending on the AA, better or worse, but always
+	// there")
+	{
+		vec3 dndx = dFdx(n), dndy = dFdy(n);
+		float variance = 0.25 * (dot(dndx, dndx) + dot(dndy, dndy));
+		float kernelA2 = min(2.0 * variance, 0.18);
+		float a0 = roughness * roughness;
+		roughness = sqrt(sqrt(clamp(a0 * a0 + kernelA2, 0.0, 1.0)));
+	}
 	float metallic = clamp(s.metallic, 0.0, 1.0);
 	float a = roughness * roughness;
 	vec3 f0 = mix(vec3(0.08 * uDraw.surface.z), s.albedo, metallic);
+#ifndef CUSTOM_SURFACE
+	// (under water the surface reflects as water does - 2 % head on - however dull the ground under it: a road's own
+	// specular, a quarter of the usual, left its wet film at half of water's)
+	f0 = max(f0, vec3(0.02 * wetFilm));
+#endif
 	// (a field's blades, their normals leaned to the sky - wind.w: lit as the ground is, they reflected the low sun as the
 	// ground would, a wet road's sheen over every tuft looking toward it - a pale flat glare, no blade to be seen. A
 	// blade's own surface is matte: its shine goes with its lean)
@@ -849,7 +1107,87 @@ void main()
 		? textureLod(sampler2D(uAO, uMaterialSampler), gl_FragCoord.xy * uFrame.viewport.zw, 0.0).g
 		: SunShadow(vWorldPosition, ng, gl_FragCoord.xy);
 	sunShadow *= CloudShadow(vWorldPosition);
+	// A crown past the reach of the sun's shadows (a thin, lit-through material - SetLightThrough: leaves): within it
+	// half its leaves stand in the others' shade; beyond it every one was in full sun, and lit through from behind as
+	// well - a far wood pale and yellow under a low sun, that turned green and deep as the car came within the shadows'
+	// 400 m ("when we get closer, trees get shaded"). Out there a crown keeps its own average shade: 0.6 of the sun on
+	// it, 0.35 of what comes through it.
+	float pastShadows = uDraw.normalRows[0].w > 0.0 ? SunShadowPast(vWorldPosition) : 0.0;
+	sunShadow *= mix(1.0, 0.6, pastShadows);
 	vec3 color = AllLights(vWorldPosition, n, ng, v, diffuseColor, f0, a, sunShadow);
+	// A clear coat (GenericShaderMaterial::SetClearcoat - a car's lacquer): a second layer over all of that, smooth
+	// whatever is under it - its own sharp highlight of the sun, and below, its own sharp reflection of what is round it;
+	// what it reflects does not reach the paint. On the surface's own shape, not its normal map (the lacquer fills the grain)
+	float coat = floor(mod(uDraw.surface.w, 512.0) * 0.5) / 100.0;
+	float coatRoughness = 0.07, coatFresnel = 0.0;
+	vec3 coatNormal = normalize(ng);
+#ifndef CUSTOM_SURFACE
+	coat *= gWearCoat;
+	coatNormal = normalize(coatNormal + gWearTilt);     // (a dent: the coat over it as bent as the surface)
+#endif
+	// (a face seen from behind - a two-sided panel, a grille's inside: its normal turned to the eye. Left as it was, the
+	// coat took it for a surface seen edge on, where a lacquer mirrors everything - the grille's mouth a white plate)
+	if (dot(coatNormal, v) < 0.0) coatNormal = -coatNormal;
+	if (coat > 0.0)
+	{
+		// (the same widening as the surface's: a tight curve seen small)
+		vec3 dndx = dFdx(coatNormal), dndy = dFdy(coatNormal);
+		float ca0 = coatRoughness * coatRoughness;
+		coatRoughness = sqrt(sqrt(clamp(ca0 * ca0 + min(0.5 * (dot(dndx, dndx) + dot(dndy, dndy)), 0.18), 0.0, 1.0)));
+		// Rain on the lacquer: it does not wet it, it stands on it in beads - each a small lens, its own bright point of
+		// the sky. Fixed to the thing (in its own space: the model's inverse, the normal's rows turned about), a bead in
+		// about every second 22 mm cell where the surface passes it; more the harder it rains and the more the face looks up,
+		// gone as a cell passes under a pixel. A wet car's paint was the dry car's, only shinier
+		if (uFrame.weather.x > 0.0 && uFrame.frame.w != 14.0)     // (14: PYROS_RENDERER_DEBUG=nobeads)
+		{
+			vec3 dw = vWorldPosition - uDraw.model[3].xyz;
+			vec3 op = uDraw.normalRows[0].xyz * dw.x + uDraw.normalRows[1].xyz * dw.y + uDraw.normalRows[2].xyz * dw.z;
+			const float cell = 0.022;
+			float seen = 1.0 - smoothstep(cell * 0.2, cell * 0.6, max(length(dFdx(op)), length(dFdy(op))));
+			float amount = seen * clamp(uFrame.weather.x * 1.6, 0.0, 1.0) * smoothstep(-0.3, 0.4, coatNormal.y);
+			if (amount > 0.0)
+			{
+				// (laid out on the panel's own plane - the two of the thing's axes its face lies along most: in cells of all
+				// three, a bead was only where the face happened to pass a cell's point - one in thirty)
+				vec3 no = abs(transpose(mat3(uDraw.model)) * coatNormal);
+				vec2 q = (no.x > no.y && no.x > no.z ? op.yz : no.y > no.z ? op.xz : op.xy) / cell;
+				vec2 qi = floor(q);
+				vec3 h = fract(sin(vec3(dot(qi, vec2(127.1, 311.7)), dot(qi, vec2(269.5, 183.3)), dot(qi, vec2(113.5, 271.9)))) * 43758.5453);
+				vec2 off = q - qi - (0.3 + 0.4 * h.xy);
+				float radius = 0.12 + 0.18 * fract(h.x * 7.3 + h.y * 3.1);
+				float inside = 1.0 - length(off) / radius;
+				if (inside > 0.0 && h.z < 0.3 + 0.5 * clamp(uFrame.weather.x, 0.0, 1.0))
+				{
+					// (a dome: flat on top, steep at its rim - the normal leaned outward from its middle; and seen by itself
+					// under a sky with nothing in it to mirror - an overcast's even grey, where a leaned normal reflects what a
+					// level one does: darker round its rim, where the light is bent away, a point of the sky's light in it)
+					vec3 o3 = no.x > no.y && no.x > no.z ? vec3(0.0, off) : no.y > no.z ? vec3(off.x, 0.0, off.y) : vec3(off, 0.0);
+					vec3 lean = mat3(uDraw.model) * (o3 / radius);
+					lean -= coatNormal * dot(lean, coatNormal);
+					coatNormal = normalize(coatNormal + lean * 1.1 * amount * smoothstep(0.0, 0.25, inside));
+					float rim = smoothstep(0.0, 0.2, inside) * (1.0 - smoothstep(0.25, 0.7, inside));
+					float glint = smoothstep(0.55, 0.85, 1.0 - length(off / radius - vec2(-0.25, 0.3)));
+					color *= 1.0 - 0.45 * rim * amount;
+					color += vec3(dot(color, vec3(0.3333))) * 1.3 * glint * amount;
+				}
+			}
+		}
+		float cNoV = max(dot(coatNormal, v), 1e-4);
+		coatFresnel = coat * (0.04 + 0.96 * pow(1.0 - cNoV, 5.0));
+		color *= 1.0 - coatFresnel;
+		if (uFrame.sunDirection.w > 0.0 && sunShadow > 0.0)
+		{
+			vec3 l = normalize(uFrame.sunDirection.xyz);
+			float cNoL = clamp(dot(coatNormal, l), 0.0, 1.0);
+			if (cNoL > 0.0)
+			{
+				vec3 h = normalize(v + l);
+				float ca = coatRoughness * coatRoughness;
+				float Fc = 0.04 + 0.96 * pow(1.0 - clamp(dot(v, h), 0.0, 1.0), 5.0);
+				color += coat * D_GGX(clamp(dot(coatNormal, h), 0.0, 1.0), ca) * V_SmithGGXCorrelated(cNoV, cNoL, ca) * Fc * uFrame.sunRadiance.rgb * sunShadow * cNoL;
+			}
+		}
+	}
 	// Sunlight through a thin surface (GenericShaderMaterial::SetLightThrough - a leaf, a blade of grass): from behind it,
 	// shadowed by what is between it and the sun - its shadow looked up from the sun's side, so the leaf does not shadow
 	// its own back - brightest looking into the sun. The side of a crown turned from the sun is green, not black.
@@ -861,7 +1199,7 @@ void main()
 		vec3 l = normalize(uFrame.sunDirection.xyz);
 		float behind = max(dot(-n, l), 0.0);
 		float into = pow(max(dot(-v, l), 0.0), 4.0);
-		float through = (uFrame.frame.w == 4.0 ? 1.0 : SunShadowCheap(vWorldPosition, -ng)) * CloudShadow(vWorldPosition);
+		float through = (uFrame.frame.w == 4.0 ? 1.0 : SunShadowCheap(vWorldPosition, -ng)) * CloudShadow(vWorldPosition) * mix(1.0, 0.35, pastShadows);
 		// (looking into the sun, the glow through a leaned blade kept to its own texture's strength: at full it lit every
 		// tuft of a field alike, flat - a blade's own back still glows in full)
 		float lean = clamp(uDraw.wind.w, 0.0, 1.0);
@@ -891,21 +1229,39 @@ void main()
 	// darkened the direct light this much too, and without it a sunlit scene showed none of its AO)
 	color *= mix(1.0, ao, clamp(uShadow.rain.z, 0.0, 1.0));
 	float reflectShare = 0.0;     // (how much of this pixel is what it mirrors: for the smoke's reflection, below)
+	vec3 glassMirror = vec3(0.0);  // (what a smooth surface mirrors, and how much of the light it turns back: a glass's, below)
+	float glassShare = 0.0;
 	{
 		// With a sky or without one, the same reflections, worked out once: written out in each case, every reflection was
 		// inlined twice - a water's custom surface was then more than Apple's shader compiler service survives
 		// (XPC_ERROR_CONNECTION_INTERRUPTED: Erangel's lakes and rivers not drawn)
 		const bool sky = uFrame.frame.z > 0.5;
-		vec3 r = reflect(-v, n);
+		// (under a clear coat the reflection looked up is the coat's - sharp, off the surface's own shape: one look-up
+		// serves both layers, the paint's own blurred share of it small beside the coat's)
+		vec3 r = reflect(-v, coat > 0.0 ? coatNormal : n);
+		float envRoughness = coat > 0.0 ? coatRoughness : roughness;
 		// (what it mirrors: the picture itself where a ray finds it - the screen's, or the traced ones, a still water's plane -
 		// over what a reflection probe saw - inside its box, the room, not the sky through its ceiling - or the solved
 		// light's probes; else the sky, with its clouds, where there is one)
-		vec4 found = PlanarReflection(vWorldPosition, n, ScreenReflection(vWorldPosition, r, roughness, NoV));
+		// (not on a lacquered surface - a car's paint: what the screen holds of its surroundings, found from a curved panel a
+		// few pixels wide and through its rain beads, is another patch of the picture every frame - the cars' bodywork
+		// flickering in the wet, worst up close. Its coat mirrors the sky and the probes, which hold still.
+		// uFrame.frame.w 13: PYROS_RENDERER_DEBUG=coatssr, as it was)
+		// (nor on a see-through surface - a car's glass: it is in no depth the rays are marched against, and from the seat
+		// its ray goes back into the cabin, where each pixel's finds something or nothing by its own offset - white dots
+		// over the whole view through a windscreen, still ones since the offset holds still. Glass mirrors the sky and the
+		// probes, as the lacquer does. uFrame.frame.w 16: PYROS_RENDERER_DEBUG=glassssr, as it was)
+		bool noScreenRays = (coat > 0.0 || (uFrame.weather.x > 0.0 && ng.y < 0.85)) && uFrame.frame.w != 13.0;
+		if (s.alpha < 0.999 && uFrame.frame.w != 16.0) noScreenRays = true;
+		vec4 found = PlanarReflection(vWorldPosition, n, noScreenRays ? vec4(0.0) : ScreenReflection(vWorldPosition, r, envRoughness, NoV));
+		// (and in the rain, only what lies flat - the road, the kerbs, the pit lane: the rain wets everything, and every
+		// upright wet thing - a car's glass, its carbon, a wall - then took the screen's reflections too, each a few pixels
+		// of some other part of the picture, changing as the car moved: "the reflections on cars flicker a lot")
 		float probeCover;
-		vec3 probe = ProbeReflection(vWorldPosition, r, roughness, probeCover);
+		vec3 probe = ProbeReflection(vWorldPosition, r, envRoughness, probeCover);
 		bool giReflects;
-		vec3 giReflection = DDGIReflection(vWorldPosition, n, r, roughness, giReflects);
-		vec3 mirrored = mix(mix(giReflects ? giReflection : (sky ? SkyReflection(r, roughness) : vec3(0.0)), probe, probeCover), found.rgb, found.a);
+		vec3 giReflection = DDGIReflection(vWorldPosition, n, r, envRoughness, giReflects);
+		vec3 mirrored = mix(mix(giReflects ? giReflection : (sky ? SkyReflection(r, envRoughness) : vec3(0.0)), probe, probeCover), found.rgb, found.a);
 		if (uFrame.frame.w == 9.0) { outColor = vec4(0.0, found.a, found.a > 0.0 ? 0.0 : 0.15, 1.0); return; }     // (PYROS_RENDERER_DEBUG=ssr: green where a reflection was found, how sure; blue none)
 		if (uFrame.frame.w == 10.0 && uDraw.normalRows[1].w > 0.0) { outColor = vec4(found.rgb * found.a, 1.0); return; }     // (=ssrcolor: what a mirror floor found, the rest drawn as it is)
 		// (the scene's solved light, where it has one: its bounces and its sky as the probes saw them, in place of the sky's
@@ -921,7 +1277,14 @@ void main()
 		// colour, where something was found - the old renderer's mirror floor)
 		float mirror = MirrorFloor(metallic, roughness) * found.a;
 		vec3 share = max(EnvBRDFApprox(f0, roughness, NoV), vec3(mirror)) * specAO;
+		// (the coat's own share of it over the paint's - and the paint's less by what the coat turned away)
+		if (coat > 0.0) share = share * (1.0 - coatFresnel) + coat * EnvBRDFApprox(vec3(0.04), coatRoughness, max(dot(coatNormal, v), 1e-4)) * clamp(ao + 0.3, 0.0, 1.0);
 		color = color * (1.0 - mirror) + mirrored * share;
+		{
+			float smoothness = smoothstep(0.35, 0.1, coat > 0.0 ? coatRoughness : roughness);
+			glassMirror = mirrored * share * smoothness;
+			glassShare = max(max(share.r, share.g), share.b) * smoothness;
+		}
 		// (the material's own: a mirror shows the smoke in front of what it mirrors whether or not the screen's ray
 		// found that - its sureness, found.a, is in streaks, and the smoke came out in streaks with it)
 		vec3 mirrors = max(EnvBRDFApprox(f0, roughness, NoV), vec3(MirrorFloor(metallic, roughness))) * specAO;
@@ -968,5 +1331,14 @@ void main()
 	// An opaque surface's alpha says how much of it is a reflection (1 - that; 1, as before, where it mirrors
 	// nothing): the volumetric smoke marches the mirrored ray there and lays its smoke and fire into the reflection
 	// (smoke.frag). Not in a view whose background is see-through, where the alpha is the picture's own.
+	// A see-through smooth surface - glass: what it mirrors is not thinned with it. Blended whole by its opacity, a
+	// windscreen 6 % there showed 6 % of the sky it reflects - none: dead glass, the cabin behind it and nothing on it.
+	// Its reflection is all there whatever its opacity, and covers what is behind by as much as it turns back
+	if (s.alpha < 0.999 && glassShare > 0.0)
+	{
+		float a2 = clamp(s.alpha + (1.0 - s.alpha) * glassShare, 0.0, 1.0);
+		color = ((color - glassMirror) * s.alpha + glassMirror) / max(a2, 1e-4);
+		s.alpha = a2;
+	}
 	outColor = vec4(color, s.alpha >= 0.999 && uFrame.weather.z < 0.5 ? 1.0 - clamp(reflectShare, 0.0, 0.98) : s.alpha);
 }

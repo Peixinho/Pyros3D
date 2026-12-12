@@ -213,6 +213,7 @@ namespace p3d { namespace gfx {
 			void DispatchIndirect(Buffer args, uint64_t offset) override;
 			void CopyBuffer(Buffer from, uint64_t fo, Buffer to, uint64_t too, uint64_t size) override;
 			void CopyTexture(Texture from, Texture to) override;
+			void CopyTextureToMip(Texture from, Texture to, uint32_t toMip) override;
 			void Timestamp(QueryPool, uint32_t) override {}
 			void BeginMarker(const char* name) override;
 			void EndMarker() override {}
@@ -655,6 +656,18 @@ namespace p3d { namespace gfx {
 			dev->Transition(cmd, *a, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); dev->Transition(cmd, *b, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 			VkImageCopy c = {}; c.srcSubresource.aspectMask = c.dstSubresource.aspectMask = IsDepth(a->desc.format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
 			c.srcSubresource.layerCount = c.dstSubresource.layerCount = 1; c.extent = { a->desc.width, a->desc.height, 1 };
+			vkCmdCopyImage(cmd, a->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+		}
+		void VulkanCommandList::CopyTextureToMip(Texture from, Texture to, uint32_t toMip)
+		{
+			TextureRec* a = dev->textures.Get(from.id); TextureRec* b = dev->textures.Get(to.id);
+			if (inPass) EndPass();
+			if (!a || !b || toMip >= b->desc.mips) return;
+			// (the whole image to TRANSFER_DST - every mip: the layouts are tracked a texture, not a mip)
+			dev->Transition(cmd, *a, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); dev->Transition(cmd, *b, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+			VkImageCopy c = {}; c.srcSubresource.aspectMask = c.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+			c.srcSubresource.layerCount = c.dstSubresource.layerCount = 1; c.dstSubresource.mipLevel = toMip;
+			c.extent = { std::min(a->desc.width, std::max(1u, b->desc.width >> toMip)), std::min(a->desc.height, std::max(1u, b->desc.height >> toMip)), 1 };
 			vkCmdCopyImage(cmd, a->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
 		}
 

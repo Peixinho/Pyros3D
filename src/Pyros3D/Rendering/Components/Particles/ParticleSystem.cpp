@@ -52,6 +52,7 @@ namespace p3d {
 		sizeEase = INTERP_LINEAR;
 		colorEase = INTERP_LINEAR;
 		blendMode = ParticleBlendMode::AlphaBlend;
+		sheetColumns = sheetRows = 1; sheetFrames = 0; sheetAnimate = false;
 		softness = getenv("PYROS_HARD_PARTICLES") ? 0.f : 0.4f;   // (PYROS_HARD_PARTICLES=1: the hard edges, to compare)
 		boundingSphereRadius = 0.0f;
 		gpuSimulation = false;
@@ -390,6 +391,15 @@ namespace p3d {
 		cpuState[slot].rotation = rng.Range(0.0f, 2.0f * (f32)PI);
 		cpuState[slot].randomSeed = rng.NextFloat01();
 
+		// (see Update: back along the emitter's way by this one's share of the frame - not across a jump, an emitter put
+		// somewhere else - and back by the flight the frame's integration is about to add in full)
+		if (spawnBack > 0.f && hasLastOrigin)
+		{
+			const Vec3 moved = origin - lastOrigin;
+			if (moved.magnitudeSQR() < 15.f * 15.f) origin = origin - moved * spawnBack;
+			origin = origin - cpuState[slot].velocity * (spawnDt * (1.f - spawnBack));
+			cpuState[slot].spawnTime = (f32)time - spawnDt * spawnBack;
+		}
 		gpuState[slot].data0 = Vec4(origin, 0.0f);
 		// .z is the alive flag the vertex shader multiplies size by: every slot drawn is alive (the live ones are
 		// kept at the front).
@@ -421,13 +431,22 @@ namespace p3d {
 			PYROS_PROFILE_SCOPE("Particles.Emit");
 			emissionAccumulator += dt;
 			f32 interval = 1.0f / desc.emissionRate;
-			while (emissionAccumulator >= interval)
+			// (each let out where the emitter was at its own moment within the frame, and as far along its flight as the
+			// rest of the frame takes it: all of a frame's let out at the one place the emitter stands now, a moving emitter's
+			// stream was a row of clumps a frame's travel apart - a car's spray at 180 km/h a ball of fourteen every 80 cm:
+			// "smoke like clouds", "separate balls". SpawnParticle reads spawnBack - 1 at the frame's start .. 0 at its end)
+			const uint32 ticks = (uint32)(emissionAccumulator / interval);
+			spawnDt = dt;
+			for (uint32 k = 0; k < ticks; k++)
 			{
 				emissionAccumulator -= interval;
+				spawnBack = 1.f - ((f32)k + 0.5f) / (f32)ticks;
 				for (uint32 i = 0; i < desc.burstCount; i++)
 					SpawnParticle(time);
 			}
+			spawnBack = 0.f; spawnDt = 0.f;
 		}
+		if (GetOwner() != NULL) { lastOrigin = GetOwner()->GetWorldPosition(); hasLastOrigin = true; }
 
 		// Integrate + age every live particle; dead ones are removed via
 		// swap-with-last-live (O(1)) instead of an ordered erase (O(n)) -

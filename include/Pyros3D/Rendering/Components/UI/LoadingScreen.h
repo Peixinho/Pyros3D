@@ -60,6 +60,11 @@ namespace p3d {
 		static std::string &NextTitle() { static std::string s; return s; }
 		static std::string &NextImage() { static std::string s; return s; }
 		static bool &NextSet() { static bool b = false; return b; }
+		// Held: the game asked for the screen to stay up past the load (holdLoadingScreen) - over the scene's first
+		// frames, while it sets itself up - until it lets it go (releaseLoadingScreen). Its bar's stage while it is
+		static bool &Held() { static bool b = false; return b; }
+		static f32 &HeldFraction() { static f32 f = 1.f; return f; }
+		static std::string &HeldStage() { static std::string s; return s; }
 
 		LoadingScreen();
 		~LoadingScreen();
@@ -74,6 +79,9 @@ namespace p3d {
 		void SetProgress(const f32 fraction, const std::string &stage);
 		// Draws now (Open and SetProgress draw by themselves, when it is time).
 		void Draw();
+		// its UI brought up to date and handed back, not drawn: the host draws it over a frame of its own (a hold)
+		SceneGraph* Prepare();
+		void SetProgressQuiet(const f32 f, const std::string &s) { fraction = f; stage = s; }
 		void Resize(const uint32 width, const uint32 height);
 		// What draws a frame of it: the host's renderer, the screen's UI scene over its background colour (sRGB, as a
 		// game.json gives it) at this size - a whole frame, begun, drawn and shown

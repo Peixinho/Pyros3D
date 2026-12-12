@@ -11,6 +11,7 @@
 #include <Pyros3D/Rendering/RenderState.h>
 #include <Pyros3D/Ext/StringIDs/StringID.hpp>
 #include <cstring>
+#include <cmath>
 #include <memory>
 #include <atomic>
 #include <vector>
@@ -362,6 +363,22 @@ namespace p3d {
 		{ const f32 worldRadius = BoundingSphereRadius * Max(_Scale.x, Max(_Scale.y, _Scale.z)); if (worldRadius != BoundingSphereRadiusWorldSpace) BoundingSphereRadiusWorldSpace = worldRadius; }
 	}
 
+	// (a matrix's scale: the length of each of its axes - Matrix::GetScale is the diagonal, which for anything turned is a
+	// cosine and not its scale: a car placed by its matrix turned 60 degrees came back drawn at half its size, squashed,
+	// once it was moved again by its position and rotation)
+	static Vec3 AxisScale(const Matrix &t)
+	{
+		const f32* m = t.m;
+		Vec3 s(std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]), std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]), std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]));
+		// (mirrored: one axis negative, as the determinant says)
+		const f32 det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
+		if (det < 0.f) s.x = -s.x;
+		if (s.x == 0.f) s.x = 1e-6f;
+		if (s.y == 0.f) s.y = 1e-6f;
+		if (s.z == 0.f) s.z = 1e-6f;
+		return s;
+	}
+
 	bool GameObject::UpdateLocalTransformation(const uint32 order)
 	{
 		bool wasDirty = false;
@@ -379,8 +396,8 @@ namespace p3d {
 
 				// Set Properties
 				_Position = _LocalMatrix.GetTranslation();
-				_Rotation = _LocalMatrix.GetEulerFromRotationMatrix();
-				_Scale = _LocalMatrix.GetScale();
+				_Scale = AxisScale(_LocalMatrix);
+				_Rotation = _LocalMatrix.GetRotation(_Scale).GetEulerFromRotationMatrix();
 
 			}
 			else {
@@ -472,7 +489,7 @@ namespace p3d {
 	{
 		_LocalMatrixUserEntered = transformation;
 		_Position = transformation.GetTranslation();
-		_Scale = transformation.GetScale();
+		_Scale = AxisScale(transformation);
 		_Rotation = transformation.GetRotation(_Scale).GetEulerFromRotationMatrix();
 		_IsDirty = true;
 		_IsUsingCustomMatrix = true;

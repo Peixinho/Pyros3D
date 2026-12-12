@@ -149,6 +149,24 @@ namespace p3d {
 		Draw();
 	}
 
+	SceneGraph* LoadingScreen::Prepare()
+	{
+		if (!scene) return NULL;
+		if (GameObject* bar = Find("Loading_Bar"))
+			if (UIRect* r = Component<UIRect>(bar, ComponentType::UIRect))
+				r->SetAnchors(r->GetAnchorMin(), Vec2(fraction < 0.f ? 0.f : (fraction > 1.f ? 1.f : fraction), r->GetAnchorMax().y));
+		if (showPercent)
+			if (UIText* t = Component<UIText>(Find("Loading_Percent"), ComponentType::UIText))
+			{
+				char buf[16]; snprintf(buf, sizeof(buf), "%d%%", (int)std::floor(fraction * 100.f + 1e-4f));
+				if (t->GetText() != buf) t->SetText(buf);
+			}
+		if (UIText* t = Component<UIText>(Find("Loading_Stage"), ComponentType::UIText))
+			if (t->GetText() != stage) t->SetText(stage);
+		scene->Update(0.0);
+		return scene;
+	}
+
 	void LoadingScreen::Draw()
 	{
 		if (!scene) return;

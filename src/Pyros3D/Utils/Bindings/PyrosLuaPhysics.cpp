@@ -48,6 +48,40 @@ namespace p3d {
 			"setAngularVelocity", &IPhysicsComponent::SetAngularVelocity,
 			"setLinearVelocity", &IPhysicsComponent::SetLinearVelocity,
 			"getLinearVelocity", &IPhysicsComponent::GetLinearVelocity,
+			// (what it touches now: a list of { x, y, z the point, nx, ny, nz the way to what it touches (world), impulse, speed, other })
+			"getContacts", [](IPhysicsComponent &p, sol::this_state ts) {
+				sol::state_view L(ts);
+				sol::table t = L.create_table();
+				static std::vector<IPhysics::Contact> got;
+				p.GetContacts(got);
+				for (size_t i = 0; i < got.size(); i++)
+				{
+					sol::table c = L.create_table();
+					c["x"] = got[i].point.x; c["y"] = got[i].point.y; c["z"] = got[i].point.z;
+					c["nx"] = got[i].normal.x; c["ny"] = got[i].normal.y; c["nz"] = got[i].normal.z;
+					c["impulse"] = got[i].impulse; c["speed"] = got[i].speed;
+					if (got[i].other) c["other"] = got[i].other;
+					t[i + 1] = c;
+				}
+				return t;
+			},
+			// (what struck it in the last update, each as it struck: { x, y, z, nx, ny, nz, speed - how fast they met, other })
+			"getHits", [](IPhysicsComponent &p, sol::this_state ts) {
+				sol::state_view L(ts);
+				sol::table t = L.create_table();
+				static std::vector<IPhysics::Contact> got;
+				p.GetHits(got);
+				for (size_t i = 0; i < got.size(); i++)
+				{
+					sol::table c = L.create_table();
+					c["x"] = got[i].point.x; c["y"] = got[i].point.y; c["z"] = got[i].point.z;
+					c["nx"] = got[i].normal.x; c["ny"] = got[i].normal.y; c["nz"] = got[i].normal.z;
+					c["speed"] = got[i].speed;
+					if (got[i].other) c["other"] = got[i].other;
+					t[i + 1] = c;
+				}
+				return t;
+			},
 			"getAngularVelocity", &IPhysicsComponent::GetAngularVelocity,
 			"applyCentralForce", &IPhysicsComponent::ApplyCentralForce,
 			"applyCentralImpulse", &IPhysicsComponent::ApplyCentralImpulse,
@@ -838,7 +872,8 @@ namespace p3d {
 			ReadNum(t, "steeringLock", c.steeringLock); ReadNum(t, "steeringWheelLock", c.steeringWheelLock); ReadNum(t, "ackermann", c.ackermann);
 			ReadNum(t, "brakeBias", c.brakeBias); ReadInt(t, "absLevel", c.absLevel); ReadInt(t, "tcLevel", c.tcLevel);
 			ReadNum(t, "tcLowSpeed", c.tcLowSpeed); ReadNum(t, "tcFloor", c.tcFloor); ReadNum(t, "tcCutRate", c.tcCutRate); ReadNum(t, "tcRecoverRate", c.tcRecoverRate);
-			ReadNum(t, "brakeRise", c.brakeRise); ReadNum(t, "absMinFactor", c.absMinFactor); ReadNum(t, "absResponse", c.absResponse);
+			ReadNum(t, "brakeRise", c.brakeRise); ReadNum(t, "absMinFactor", c.absMinFactor); ReadNum(t, "absResponse", c.absResponse); ReadNum(t, "absHigh", c.absHigh); ReadNum(t, "absLow", c.absLow); ReadNum(t, "absDump", c.absDump); ReadNum(t, "absApply", c.absApply);
+			ReadBool(t, "absCycle", c.absCycle);
 			ReadNum(t, "absSlipBase", c.absSlipBase); ReadNum(t, "absSlipPerLevel", c.absSlipPerLevel);
 			ReadNum(t, "absMinSpeed", c.absMinSpeed);
 			ReadNum(t, "ffbFullTorque", c.ffbFullTorque); ReadNum(t, "ffbRoadFeel", c.ffbRoadFeel); ReadNum(t, "ffbRumbleMaxHz", c.ffbRumbleMaxHz); ReadInt(t, "substeps", c.substeps);
@@ -925,7 +960,7 @@ namespace p3d {
 				t["throttle"] = m.throttle; t["brake"] = m.brake; t["clutch"] = m.clutch; t["steer"] = m.steerInput;
 				t["steeringWheelAngle"] = m.steeringWheelAngle;
 				t["ax"] = m.acceleration.x; t["ay"] = m.acceleration.y; t["az"] = m.acceleration.z;
-				t["abs"] = m.absActive; t["tc"] = m.tcActive; t["limiter"] = m.limiter; t["ffb"] = m.ffb; t["ffbRumble"] = m.ffbRumble;
+				t["abs"] = m.absActive; t["absValveFront"] = m.absValveFront; t["absValveRear"] = m.absValveRear; t["absDumps"] = m.absDumps; t["tc"] = m.tcActive; t["limiter"] = m.limiter; t["ffb"] = m.ffb; t["ffbRumble"] = m.ffbRumble;
 				t["aligningTorque"] = m.aligningTorque; t["downforce"] = m.downforce; t["drag"] = m.drag;
 				t["engineTorque"] = m.engineTorque; t["fuelCut"] = m.fuelCut;
 				return t;

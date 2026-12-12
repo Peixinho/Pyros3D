@@ -177,6 +177,7 @@ namespace {
 		m.startupScene = j.value("startupScene", std::string());
 		m.touchControls = j.value("touchControls", std::string());
 		m.serverPublicKey = j.value("serverPublicKey", std::string());
+		m.launcher = j.value("launcher", std::string());
 		m.width = j.value("width", m.width);
 		m.height = j.value("height", m.height);
 		m.fullscreen = j.value("fullscreen", false);
@@ -878,9 +879,26 @@ bool PyrosPlayer::LoadGameScene(const std::string& sceneRel)
 	// every way out of here (what its frames draw with is let go when they are done: the device's Destroy).
 	struct ScreenUp {
 		LoadingScreen &s;
-		~ScreenUp() { if (s.IsOpen()) { LoadProgress::Phase(1.f, 1.f, ""); s.Draw(); s.Close(); } }
-	} screenUp{ loadingScreen };
+		bool *ok;
+		~ScreenUp()
+		{
+			if (!s.IsOpen()) return;
+			// (held by the game - holdLoadingScreen: up over the scene's first frames, drawn by DrawFrame, until released)
+			if (*ok && LoadingScreen::Held())
+			{
+				if (LoadProgress::HasHandler()) LoadProgress::ClearHandler();
+				s.SetProgressQuiet(LoadingScreen::HeldFraction(), LoadingScreen::HeldStage());
+				s.Draw();
+				return;
+			}
+			LoadProgress::Phase(1.f, 1.f, ""); s.Draw(); s.Close();
+		}
+	} screenUp{ loadingScreen, &loadedOk };
+	loadedOk = false;
+	// (one still held from the load before - released by nobody: closed, the new one in its place)
+	if (loadingScreen.IsOpen()) loadingScreen.Close();
 	OpenLoadingScreen();
+	heldSince = std::chrono::steady_clock::now();
 	LoadProgress::Phase(0.f, 0.02f, "Loading");
 
 	UnloadGameScene();
@@ -914,6 +932,7 @@ bool PyrosPlayer::LoadGameScene(const std::string& sceneRel)
 		? SceneSerializer::LoadScene(scene, abs, physics, luaPtr, &sceneAssets, &meta)
 		: SceneSerializer::LoadSceneFromText(scene, expanded, abs, physics, luaPtr, &sceneAssets, &meta);
 	if (!loaded) return false;
+	loadedOk = true;
 
 	currentSceneRel = sceneRel;
 	sceneLoaded = true;
@@ -1851,6 +1870,18 @@ void PyrosPlayer::DrawFrame()
 		view.nearZ = cameraNear; view.farZ = cameraFar;
 	}
 	view.width = Width; view.height = Height;
+	// (the loading screen held past the load: drawn over the scene - which still draws under it, its views and
+	// pipelines warmed unseen - until the game lets it go, or a minute has gone by)
+	if (loadingScreen.IsOpen())
+	{
+		const f64 held = std::chrono::duration<f64>(std::chrono::steady_clock::now() - heldSince).count();
+		if (!LoadingScreen::Held() || held > 60.0) { LoadingScreen::Held() = false; loadingScreen.Close(); }
+		else
+		{
+			loadingScreen.SetProgressQuiet(LoadingScreen::HeldFraction(), LoadingScreen::HeldStage());
+			if (SceneGraph* ls = loadingScreen.Prepare()) { overlays.push_back(ls); renderer->SetOverlayScenes(overlays); }
+		}
+	}
 	renderer->Render(scene, view);
 	// (PYROS_RENDER_STATS: every 120 frames, what the frame cost)
 	static const bool stats = getenv("PYROS_RENDER_STATS") != NULL;

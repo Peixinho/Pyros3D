@@ -4,6 +4,10 @@
 // Description : See RendererLua.h
 //============================================================================
 
+#include <algorithm>
+#include <vector>
+#include <string>
+#include <cstdio>
 #include <Pyros3D/Rendering/Renderer/RendererLua.h>
 #if defined(LUA_BINDINGS)
 #include <Pyros3D/Rendering/Renderer/SceneRenderer.h>
@@ -34,6 +38,19 @@ namespace p3d {
 			// (a game's grass and plants: how far they reach and how many of them, 1 and 1 as authored - a settings menu)
 			"setFoliageQuality", [](SceneRenderer &, float reach, float amount) { FoliageComponent::SetQuality(reach, amount); },
 			"setReflections", [](SceneRenderer &r, bool on, sol::optional<float> reach) { r.SetReflections(on, reach.value_or(150.f)); },
+			"setTemporalMotion", [](SceneRenderer &r, float share) { r.SetTemporalMotion(share); },
+			// (what the last frame cost the GPU, pass by pass - the heaviest twelve: a game's own performance report from
+			// the machine it is slow on)
+			"setLocalShadowLimit", [](SceneRenderer &r, float reach, int most) { r.SetLocalShadowLimit(reach, (uint32)std::max(most, 0)); },
+			"gpuStats", [](SceneRenderer &r) {
+				const gfx::FrameStats &s = r.Stats();
+				std::vector<gfx::FrameStats::Pass> ps = s.passes;
+				std::sort(ps.begin(), ps.end(), [](const gfx::FrameStats::Pass &a, const gfx::FrameStats::Pass &b) { return a.gpuMs > b.gpuMs; });
+				char b[160]; snprintf(b, sizeof(b), "GPU %.2f ms (span %.2f), CPU %.2f, draws %u |", s.gpuMs, s.gpuSpanMs, r.CpuMilliseconds(), s.draws);
+				std::string out = b;
+				for (size_t i = 0; i < ps.size() && i < 12; i++) { snprintf(b, sizeof(b), " %s=%.2f", ps[i].name.c_str(), ps[i].gpuMs); out += b; }
+				return out;
+			},
 			"setClouds", [](SceneRenderer &r, float cover, sol::optional<int> steps, sol::optional<float> shadow) { r.SetClouds(cover, (uint32)steps.value_or(40), shadow.value_or(0.45f)); },
 			"setAutoExposure", [](SceneRenderer &r, bool on, sol::optional<f32> ev) { r.SetAutoExposure(on, ev.value_or(0.f)); },
 			// setExposureMeterFrom(metres): the auto exposure meters only what is that far and further - a cabin's view (0: all)

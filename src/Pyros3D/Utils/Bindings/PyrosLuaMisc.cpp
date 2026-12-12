@@ -380,6 +380,13 @@ namespace p3d {
 		// game's own look (game.json) until set again; clearLoadingScreen() back to it
 		lua->set_function("setLoadingScreen", [](const std::string &title, sol::optional<std::string> image) { LoadingScreen::SetNextLook(title, image.value_or(std::string())); });
 		lua->set_function("clearLoadingScreen", []() { LoadingScreen::ClearNextLook(); });
+		// holdLoadingScreen(): the next load's screen kept up after it, over the scene's frames, until
+		// releaseLoadingScreen() - the game's own set-up done (its cars placed, its views warmed); in between
+		// loadingScreenProgress(fraction, stage) moves its bar. (No hold: the screen goes when the load ends, as before)
+		lua->set_function("holdLoadingScreen", []() { LoadingScreen::Held() = true; LoadingScreen::HeldFraction() = 0.97f; LoadingScreen::HeldStage() = "Preparing"; });
+		lua->set_function("releaseLoadingScreen", []() { LoadingScreen::Held() = false; });
+		lua->set_function("loadingScreenHeld", []() { return LoadingScreen::Held(); });
+		lua->set_function("loadingScreenProgress", [](f32 f, sol::optional<std::string> st) { LoadingScreen::HeldFraction() = f; if (st) LoadingScreen::HeldStage() = *st; });
 		// automatic impostors (a far object's last level of detail, a baked picture): setAutomaticImpostors(false) - before
 		// loading what shouldn't get one
 		lua->set_function("setAutomaticImpostors", [](const bool on) { ImpostorBank::SetEnabled(on); });
@@ -1147,11 +1154,21 @@ end
 				"capture", &ReflectionProbe::Capture,
 				"setExtents", [](ReflectionProbe &p, f32 x, f32 y, f32 z) { p.SetExtents(Vec3(x, y, z)); },
 				"getExtents", [](ReflectionProbe &p) { const Vec3 &e = p.GetExtents(); return std::make_tuple(e.x, e.y, e.z); },
-				"setBlend", &ReflectionProbe::SetBlend, "getBlend", &ReflectionProbe::GetBlend);
+				"setBlend", &ReflectionProbe::SetBlend, "getBlend", &ReflectionProbe::GetBlend,
+				// (live: seen again all the time, a view a frame - one carried along; near: what stands this close is not seen)
+				"setLive", &ReflectionProbe::SetLive, "isLive", &ReflectionProbe::IsLive,
+				"setNear", &ReflectionProbe::SetNear, "getNear", &ReflectionProbe::GetNear);
 			{
 				sol::table rpt = lua->create_named_table("reflectionProbes");
 				rpt.set_function("captureAll", []() { ReflectionProbes::CaptureAll(NULL); });
 				rpt.set_function("count", []() { return ReflectionProbes::Count(); });
+				// (a probe made on an object: reflectionProbes.add(go) -> its ReflectionProbeComponent)
+				rpt.set_function("add", [](GameObject* go) -> std::shared_ptr<ReflectionProbe> {
+					if (!go) return nullptr;
+					std::shared_ptr<ReflectionProbe> p = std::make_shared<ReflectionProbe>();
+					go->Add(p);
+					return p;
+				});
 			}
 			sol::table cct = lua->create_named_table("CharacterController");
 			cct.set_function("attach", [](GameObject* go, IPhysics* phys) -> std::shared_ptr<CharacterController> {
@@ -1420,7 +1437,10 @@ end
 
 	void GenerateStoreBindings(sol::state* lua, const std::string &directory)
 	{
-		const std::filesystem::path dir(directory);
+		// (UTF-8, as SDL_GetPrefPath gives it: a path made from the bare string is read in Windows' code page - a user name
+		// with an accent in it (C:\Users\Mária) made a folder that is not there, and nothing was ever saved: the name asked for
+		// at every start, the automatic gearbox off again)
+		const std::filesystem::path dir = std::filesystem::u8path(directory);
 		const auto safe = [](const std::string &name) {
 			if (name.empty() || name.size() > 64 || name[0] == '.') return false;
 			for (size_t i = 0; i < name.size(); i++)
@@ -1518,9 +1538,9 @@ end
 		store.set_function("read", [dir, safe](const std::string &name, sol::this_state ts) -> sol::object {
 			sol::state_view L(ts);
 			if (!safe(name)) return sol::make_object(L, sol::lua_nil);
-			std::ifstream in((dir / name).string().c_str(), std::ios::binary);
+			std::ifstream in((dir / name), std::ios::binary);
 			// (the one before, if a write was cut off between the two renames)
-			if (!in.is_open()) in.open((dir / (name + ".bak")).string().c_str(), std::ios::binary);
+			if (!in.is_open()) in.open((dir / (name + ".bak")), std::ios::binary);
 			if (!in.is_open()) return sol::make_object(L, sol::lua_nil);
 			std::stringstream ss;
 			ss << in.rdbuf();
@@ -1544,14 +1564,14 @@ end
 		});
 		store.set_function("programWrite", [programDir, safe](const std::string &name, const std::string &text) {
 			if (!safe(name)) return false;
-			std::ofstream out((programDir() / name).string().c_str(), std::ios::binary | std::ios::trunc);
+			std::ofstream out((programDir() / name), std::ios::binary | std::ios::trunc);
 			if (!out.is_open()) return false;
 			out << text;
 			return out.good();
 		});
 		store.set_function("programAppend", [programDir, safe](const std::string &name, const std::string &text) {
 			if (!safe(name)) return false;
-			std::ofstream out((programDir() / name).string().c_str(), std::ios::binary | std::ios::app);
+			std::ofstream out((programDir() / name), std::ios::binary | std::ios::app);
 			if (!out.is_open()) return false;
 			out << text;
 			return out.good();
@@ -1570,7 +1590,7 @@ end
 			if (!safe(name)) return false;
 			std::error_code ec;
 			std::filesystem::create_directories(dir, ec);
-			std::ofstream out((dir / name).string().c_str(), std::ios::binary | std::ios::app);
+			std::ofstream out((dir / name), std::ios::binary | std::ios::app);
 			if (!out.is_open()) return false;
 			out << text;
 			return out.good();
@@ -1584,7 +1604,7 @@ end
 			std::filesystem::create_directories(dir, ec);
 			const std::filesystem::path target = dir / name, tmp = dir / (name + ".tmp"), bak = dir / (name + ".bak");
 			{
-				std::ofstream out(tmp.string().c_str(), std::ios::binary | std::ios::trunc);
+				std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
 				if (!out.is_open()) return false;
 				out << text;
 				out.flush();

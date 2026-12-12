@@ -50,7 +50,7 @@ namespace p3d {
 
 	void PrimitiveGeometry::CalculateBounding()
 	{
-		if (tVertex.empty()) return;
+		if (tVertex.empty() || statedBounds) return;     // (bounds it was told: IGeometry::SetStatedBounds)
 		minBounds = maxBounds = tVertex[0];
 		for (const Vec3 &v : tVertex)
 		{

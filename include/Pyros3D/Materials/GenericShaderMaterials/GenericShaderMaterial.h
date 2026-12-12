@@ -46,6 +46,21 @@ namespace p3d
 		// PBR (metallic/roughness workflow - ShaderUsage::PBR/PBRMap)
 		void SetMetallic(const f32 metallic);
 		void SetRoughness(const f32 roughness);
+		// (a clear coat over the surface, 0 none .. 1 full: a second, near-mirror layer - a car's lacquer over its paint,
+		// varnish - that reflects sharply whatever the roughness of what is under it)
+		void SetClearcoat(const f32 coat) { Clearcoat = coat < 0.f ? 0.f : coat > 1.f ? 1.f : coat; }
+		const f32 &GetClearcoat() const { return Clearcoat; }
+		// (a ground's grain, made in the shader where the surface is in the world - 0 none, 1 asphalt: its stones, each its
+		// own grey in darker bitumen, in three sizes that fade as they pass under a pixel. A road's picture is metres to a
+		// texel: up close it was a blur, with the picture's own compression in colours over it)
+		void SetGrain(const uint32 grain) { Grain = grain > 3 ? 3 : grain; }
+		// Wear: what a surface has been through - dented, scratched, worn through to what is under it, marked - as a float
+		// texture holding a grid over the object in its own frame, and in its last row how it looks (what is under, the
+		// marks' colour, the scratches' way...): surface.frag, Wear, has the layout. Read in the height map's place: a worn
+		// surface has no parallax. Not cloned - each object its own.
+		void SetWearMap(const std::shared_ptr<Texture> &wear) { WearMap = wear; }
+		Texture* GetWearMap() const { return WearMap.get(); }
+		const uint32 &GetGrain() const { return Grain; }
 		// Packed ORM-style texture: G channel = roughness, B channel = metalness
 		// (R unused/free - glTF convention minus AO, not yet supported here).
 		void SetMetallicRoughnessMap(const std::shared_ptr<Texture> &metallicRoughnessMap);
@@ -109,6 +124,11 @@ namespace p3d
 		// harmless either way. Defaults to 0.5.
 		void SetAlphaCutoff(const f32 cutoff);
 		f32 GetAlphaCutoff() const { return AlphaCutoff; }
+		// Cut by its colour map's alpha, or not, after it was made (ShaderUsage::AlphaTest is otherwise given when it
+		// is): an imported model's lattice, fence or leaf comes in see-through and blended - drawn without depth, sorted
+		// as one thing against the glass behind it. Cut, it is solid with holes: it writes depth and casts its shape
+		void SetAlphaTest(const bool on);
+		bool GetAlphaTest() const { return (shaderID & ShaderUsage::AlphaTest) != 0; }
 
 		// Vertex sway for ShaderUsage::VertexWind materials: strength in
 		// world units at the top of the mesh, rate in radians/second,
@@ -121,12 +141,23 @@ namespace p3d
 		// For materials drawn with ShaderUsage::VertexWind - leaves and grass. Deferred frames.
 		void SetLightThrough(const f32 amount) { LightThrough = amount; }
 		f32 GetLightThrough() const { return LightThrough; }
+		// Drawn into the sun's shadow only, never seen (a circuit's card trees, kept for the shadow they cast while what is
+		// seen of each is its octahedral impostor - whose own shadow would be its quad's)
+		void SetShadowOnly(const bool on) { ShadowOnly = on; }
+		bool IsShadowOnly() const { return ShadowOnly; }
 		// An octahedral impostor's numbers (ShaderUsage::Impostor): the grid's side (views a row), the
 		// tree's bounding radius and its centre's height above its foot, both at scale 1.
-		void SetImpostor(const f32 frames, const f32 radius, const f32 centreHeight) { Impostor = Vec4(frames, radius, centreHeight, Impostor.w > 1.5f ? 2.f : 1.f); }
+		// (w: 0 none; 1 the upper half, 2 the full sphere; + 4 the depth layout - IsImpostorDepth)
+		void SetImpostor(const f32 frames, const f32 radius, const f32 centreHeight) { Impostor = Vec4(frames, radius, centreHeight, ImpostorLayout(IsImpostorFullSphere(), IsImpostorDepth())); }
 		// Its atlas baked from every way round (a full octahedron - what is seen from below too: a floating thing, a rock
 		// on a slope) rather than the upper half alone (a tree, seen from the ground)
-		void SetImpostorFullSphere(const bool on) { Impostor.w = on ? 2.f : (Impostor.w > 0.f ? 1.f : 0.f); }
+		void SetImpostorFullSphere(const bool on) { Impostor.w = (on || Impostor.w > 0.f) ? ImpostorLayout(on, IsImpostorDepth()) : 0.f; }
+		bool IsImpostorFullSphere() const { return Impostor.w - (Impostor.w > 3.5f ? 4.f : 0.f) > 1.5f; }
+		// Its normal atlas in the depth layout (ImpostorBaker's since 2026-12): RG the normal, octahedral-encoded, B its depth
+		// across the view (0.5 the view's plane through the centre, 2.2 radii deep), A the crown's occlusion - the shader then
+		// moves each view's read to where the surface really is (depth parallax). Off: the older atlases' RGB normal, A occlusion
+		void SetImpostorDepth(const bool on) { Impostor.w = (on || Impostor.w > 0.f) ? ImpostorLayout(IsImpostorFullSphere(), on) : 0.f; }
+		bool IsImpostorDepth() const { return Impostor.w > 3.5f; }
 		const Vec4 &GetImpostor() const { return Impostor; }
 		void SetWind(const f32 strength, const f32 rate = 1.6f, const f32 spatialFrequency = 0.12f, const f32 skyLean = 0.f) { Wind = Vec4(strength, rate, spatialFrequency, skyLean); }
 		const Vec4 &GetWind() const { return Wind; }
@@ -206,6 +237,9 @@ namespace p3d
 
 		// PBR (metallic/roughness workflow)
 		f32 Metallic, Roughness;
+		f32 Clearcoat = 0.f;
+		uint32 Grain = 0;
+		std::shared_ptr<Texture> WearMap;
 		// See SetSSREnabled()'s comment - stored as 0.0 (off) or 0.5..1.0 (on, and how strongly:
 		// SetSSRStrength), same float-in-the-UBO convention as everything else in it.
 		f32 SSREnabled;
@@ -227,6 +261,8 @@ namespace p3d
 		f32 LightThrough = 0.f;
 		// See SetImpostor().
 		Vec4 Impostor = Vec4(0.f, 0.f, 0.f, 0.f);
+		bool ShadowOnly = false;
+		static f32 ImpostorLayout(const bool sphere, const bool depth) { return (sphere ? 2.f : 1.f) + (depth ? 4.f : 0.f); }
 
 		// Texture IDs
 		int32 colorMapID, specularMapID, normalMapID, displacementMapID, envMapID, skyboxMapID, refractMapID, fontMapID;

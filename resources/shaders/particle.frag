@@ -3,7 +3,7 @@
 // Particles' colour: the texture times the colour ramp, faded in and out over its life, and softly where it meets
 // what is behind it (the prepass depth); lit ones take the sky's light and the sun's, scattered onward
 // (Henyey-Greenstein); additive ones glow. Premultiplied out - the pipeline blends premultiplied or additive.
-layout(set = 0, binding = 0, std140) uniform DrawData { vec4 startColor, endColor; vec4 size; vec4 params; vec4 light; } uDraw;
+layout(set = 0, binding = 0, std140) uniform DrawData { vec4 startColor, endColor; vec4 size; vec4 params; vec4 light; vec4 sheet; } uDraw;
 layout(set = 1, binding = 1) uniform texture2D uTexture;
 layout(set = 1, binding = 2) uniform sampler uLinear;
 layout(set = 1, binding = 3) uniform texture2D uSceneDepth;

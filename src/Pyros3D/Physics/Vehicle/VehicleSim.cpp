@@ -358,20 +358,27 @@ namespace p3d {
 
 		// traction control: driven wheels spinning past the peak
 		bool tcActive = false;
-		if (cfg.tcLevel > 0 && gear != 0)
+		// (reverse: always on, at its strongest, whatever the level - a GT3 car backs out gently, and reverse spun at the
+		// limiter in a cloud of smoke: "Either 0 tc should be the same as reverse, or reverse should be smoothed")
+		const int tcLevelNow = gear < 0 ? 10 : cfg.tcLevel;
+		if (tcLevelNow > 0 && gear != 0)
 		{
 			// (the level, 1 to 10: how much spin it lets go before it acts, how hard, and how far down - level 1 only a wheel
 			// spinning away, 3.4 times the tyre's peak slip, never under 45 % of the throttle and cut slowly; level 10 a
 			// little past the peak, 1.2 times, to the car's own floor at its own rate. They were 1.82 to 1.1 times, the
 			// same floor and rate for all: "even on low TC it cuts too much")
-			const f32 lv = (f32)(std::min(std::max(cfg.tcLevel, 1), 10) - 1) / 9.f;     // (0 at level 1, 1 at 10)
+			const f32 lv = (f32)(std::min(std::max(tcLevelNow, 1), 10) - 1) / 9.f;     // (0 at level 1, 1 at 10)
 			const f32 limit = Tyre(dl).peakSlipRatio * (3.4f - 2.2f * lv);
 			const f32 levelFloor = std::max(cfg.tcFloor, 0.45f - (0.45f - cfg.tcFloor) * lv);
 			const f32 levelCut = cfg.tcCutRate * (0.35f + 0.65f * lv);
 			// (the slip ratio read as the wheels' slip speed over 8 m/s below that: off the line it is huge for a little
 			// wheelspin - (wr - v) / v at 2 m/s - and the control cut the engine to 5 % the moment the car rolled: no start)
 			const f32 lowK = std::min(1.f, fabsf(speed) / std::max(0.1f, cfg.tcLowSpeed));
-			const f32 slip = std::max(dl.contact ? dl.sx : 0.f, dr.contact ? dr.sx : 0.f) * lowK;
+			// (the spin the way the gear drives: in reverse the wheels spin backwards, their slip under zero - read as it was,
+			// the control never saw it, and reverse spun at the limiter on any level: "on reverse makes more smoke than on
+			// first without tc")
+			const f32 drive = gear < 0 ? -1.f : 1.f;
+			const f32 slip = std::max(dl.contact ? drive * dl.sx : 0.f, dr.contact ? drive * dr.sx : 0.f) * lowK;
 			// (cut by how far past the limit: a wheel a little over it a little, one spinning away at the full rate - cut at
 			// the full rate for any slip past it, the car off a wet line had next to no power, again and again: "TC very
 			// noticeable on start, the car has real problems to accelerate")
@@ -610,13 +617,39 @@ namespace p3d {
 			}
 			// brakes: friction impulses towards a stopped wheel. ABS: a wheel the pedal would take past the slip
 			// where its tyre grips most is held at that slip (VehicleConfig properties - tune from Lua)
+			// (the cycling ABS: each axle's valve, by the more slipping of its two wheels - its slip over its target)
+			if (cfg.absCycle)
+			{
+				f32 over[2] = { -1e9f, -1e9f };
+				for (int i = 0; i < 4; i++)
+				{
+					const Wheel &w = wheels[i];
+					if (!(cfg.absLevel > 0 && fabsf(speed) > cfg.absMinSpeed && brake > 0.05f && fr[i].on)) continue;
+					const f32 target = Tyre(w).peakSlipRatio * (cfg.absSlipBase - cfg.absSlipPerLevel * (f32)std::min(cfg.absLevel, 10));
+					const f32 dir = fr[i].vx < 0.f ? -1.f : 1.f;
+					const f32 k = dir * (fr[i].vx - w.omega * rolling[i]) / std::max(fabsf(fr[i].vx), 0.5f);
+					const int a = w.front ? 0 : 1;
+					over[a] = std::max(over[a], k / std::max(target, 1e-3f));
+				}
+				for (int a = 0; a < 2; a++)
+				{
+					if (over[a] < -1e8f) { absAxleValve[a] = 1.f; absAxleDump[a] = false; continue; }
+					if (over[a] > cfg.absHigh) { if (!absAxleDump[a]) absDumps++; absAxleDump[a] = true; }
+					else if (over[a] < cfg.absLow) absAxleDump[a] = false;
+					if (absAxleDump[a]) absAxleValve[a] = std::max(std::max(0.f, cfg.absMinFactor), absAxleValve[a] - cfg.absDump * h);
+					else absAxleValve[a] = std::min(1.f, absAxleValve[a] + cfg.absApply * h);
+					if (absAxleValve[a] < 0.999f) absActive = true;
+				}
+			}
 			for (int i = 0; i < 4; i++)
 			{
 				Wheel &w = wheels[i];
 				const VehicleTyre &ty = Tyre(w);
 				const f32 I = ty.inertia;
 				f32 bt = brakeTorque[i];
-				if (cfg.absLevel > 0 && fabsf(speed) > cfg.absMinSpeed && brake > 0.05f && fr[i].on)
+				const bool absOn = cfg.absLevel > 0 && fabsf(speed) > cfg.absMinSpeed && brake > 0.05f && fr[i].on;
+				if (cfg.absCycle) bt *= absAxleValve[w.front ? 0 : 1];
+				else if (absOn)
 				{
 					// (the torque that holds the wheel at the target is known: what turned it this sub-step - its tyre,
 					// the drivetrain - less what brings it to the target's speed in absResponse s. A pressure that
@@ -743,6 +776,7 @@ namespace p3d {
 		telemetry.steerInput = swAngle / halfWheelLock;
 		telemetry.steeringWheelAngle = swAngle;
 		telemetry.absActive = absActive;
+		telemetry.absValveFront = absAxleValve[0]; telemetry.absValveRear = absAxleValve[1]; telemetry.absDumps = absDumps;
 		telemetry.tcActive = tcActive;
 		telemetry.engineTorque = engineTorqueSum * invN;
 		telemetry.fuelCut = 1.f - tcFactor;

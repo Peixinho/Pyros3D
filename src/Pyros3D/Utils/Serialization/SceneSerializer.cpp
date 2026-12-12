@@ -923,7 +923,8 @@ namespace p3d {
 			m["alphaCutoff"] = gm->GetAlphaCutoff();
 			if (gm->GetLightThrough() > 0.f) m["lightThrough"] = gm->GetLightThrough();
 			// (an octahedral impostor's grid, radius and centre: SetImpostor)
-			if (gm->GetImpostor().w > 0.f) m["impostor"] = { gm->GetImpostor().x, gm->GetImpostor().y, gm->GetImpostor().z };
+			// (and its layout, w: the full sphere's, the depth atlas's - GenericShaderMaterial::SetImpostorDepth)
+			if (gm->GetImpostor().w > 0.f) m["impostor"] = { gm->GetImpostor().x, gm->GetImpostor().y, gm->GetImpostor().z, gm->GetImpostor().w };
 			// Sway for VertexWind materials (grass): strength, rate, frequency.
 			if (gm->GetWind().x > 0.f)
 				m["wind"] = gm->GetWind().w != 0.f
@@ -3349,7 +3350,15 @@ static void ReadVolumetric(const json &j, ILightComponent *l)
 			if (j.find("alphaCutoff") != j.end()) gm->SetAlphaCutoff(j.value("alphaCutoff", 0.5f));
 			if (j.contains("lightThrough")) gm->SetLightThrough(j.value("lightThrough", 0.f));
 			if (j.contains("impostor") && j["impostor"].is_array() && j["impostor"].size() >= 3)
+			{
+				if (j["impostor"].size() >= 4)
+				{
+					const f32 w = j["impostor"][3].get<f32>();
+					gm->SetImpostorFullSphere(w - (w > 3.5f ? 4.f : 0.f) > 1.5f);
+					gm->SetImpostorDepth(w > 3.5f);
+				}
 				gm->SetImpostor(j["impostor"][0].get<f32>(), j["impostor"][1].get<f32>(), j["impostor"][2].get<f32>());
+			}
 			if (j.contains("wind") && j["wind"].is_array() && j["wind"].size() >= 3)
 				gm->SetWind(j["wind"][0].get<f32>(), j["wind"][1].get<f32>(), j["wind"][2].get<f32>(), j["wind"].size() >= 4 ? j["wind"][3].get<f32>() : 0.f);
 			if (std::shared_ptr<Texture> t = DeserializeTextureRef(j, "skyboxMap", textureCache, outAssets)) gm->SetSkyboxMap(t);

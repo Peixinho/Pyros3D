@@ -31,5 +31,7 @@ namespace p3d {
 		maxBounds = Vec3(radius, centre + radius, radius);
 		BoundingSphereCenter = Vec3(0.f, centre, 0.f);
 		BoundingSphereRadius = radius;
+		// (and its geometry's, which the renderer culls by: the tree's sphere, not the square's)
+		geometry->SetStatedBounds(minBounds, maxBounds, BoundingSphereCenter, BoundingSphereRadius);
 	}
 };

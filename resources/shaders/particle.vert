@@ -8,6 +8,7 @@ layout(set = 0, binding = 0, std140) uniform DrawData
 	vec4 size;                   // x start, y end, z random jitter, w size ease
 	vec4 params;                 // x colour ease, y fade-in fraction, z fade-out fraction, w softness (m)
 	vec4 light;                  // x lit, y forward scatter (g), z 1 additive, w stretch (seconds of motion drawn)
+	vec4 sheet;                  // x columns, y rows, z frames, w 1 run through them over its life
 } uDraw;
 
 layout(location = 0) in vec4 aData0;     // xyz world position, w normalized age
@@ -44,6 +45,15 @@ void main()
 	vec2 corner = corners[gl_VertexIndex % 6];
 	vTexcoord = vec2(corner.x + 0.5, 0.5 - corner.y);
 	vAge = clamp(aData0.w, 0.0, 1.0);
+	// (a sheet of frames: its own frame from its seed, and on through them as it ages)
+	if (uDraw.sheet.z > 1.5)
+	{
+		float frames = uDraw.sheet.z;
+		float f = floor(fract(aData1.y * 7.31) * frames);
+		if (uDraw.sheet.w > 0.5) f = mod(f + floor(vAge * frames), frames);
+		vec2 cell = vec2(mod(f, uDraw.sheet.x), floor(f / uDraw.sheet.x));
+		vTexcoord = (cell + vTexcoord) / uDraw.sheet.xy;
+	}
 	vWorldPosition = aData0.xyz;
 	float size = mix(uDraw.size.x, uDraw.size.y, Ease(vAge, uDraw.size.w));
 	size *= (1.0 + (aData1.y - 0.5) * 2.0 * uDraw.size.z) * (aData1.z > 0.5 ? 1.0 : 0.0);

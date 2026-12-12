@@ -623,6 +623,9 @@ namespace p3d {
 				"maxSpeed", &ParticleSystemDesc::maxSpeed,
 				"gravity", &ParticleSystemDesc::gravity,
 				"damping", &ParticleSystemDesc::damping,
+				// (the curl field that stirs them - smoke that billows rather than rises the same way each time)
+				"turbulence", &ParticleSystemDesc::turbulence,
+				"turbulenceScale", &ParticleSystemDesc::turbulenceScale,
 				"collide2D", &ParticleSystemDesc::collide2D,
 				"bounce", &ParticleSystemDesc::bounce,
 				"startSize", &ParticleSystemDesc::startSize,
@@ -638,7 +641,11 @@ namespace p3d {
 				"boundingSphereRadius", &ParticleSystemDesc::boundingSphereRadius,
 				// (drawn stretched along their motion - the streak each travelled over that many seconds: sparks)
 				"stretch", &ParticleSystemDesc::stretch,
-				"softness", &ParticleSystemDesc::softness
+				"softness", &ParticleSystemDesc::softness,
+				"sheetColumns", &ParticleSystemDesc::sheetColumns,
+				"sheetRows", &ParticleSystemDesc::sheetRows,
+				"sheetFrames", &ParticleSystemDesc::sheetFrames,
+				"sheetAnimate", &ParticleSystemDesc::sheetAnimate
 				);
 
 			lua->new_usertype<ParticleSystem>("ParticleSystem",

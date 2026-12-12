@@ -2,8 +2,9 @@
 // Name        : ImpostorBaker.h
 // Author      : Duarte Peixinho
 // Description : Octahedral impostors made by the engine: a model - or a tree, anything a GameObject draws - rendered
-//               from a grid of directions over its upper half into two atlases (its colour; its normal, with its own
-//               occlusion in alpha), what ShaderUsage::Impostor draws a quad from. The editor's
+//               from a grid of directions over its upper half into two atlases (its colour, alpha its coverage; and the
+//               depth layout - GenericShaderMaterial::SetImpostorDepth: RG its normal, octahedral, B its depth across the
+//               view, A its own occlusion), what ShaderUsage::Impostor draws a quad from. The editor's
 //               bake_octahedral_impostor writes them into a project; ImpostorBank makes them by itself - a model's
 //               last level of detail, with no one baking anything - cached on disk so a second run only loads them.
 //============================================================================

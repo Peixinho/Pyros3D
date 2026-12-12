@@ -18,7 +18,7 @@ layout(set = 1, binding = 5, std140) uniform TaaData
 	                                 // frame's jitter (uv) - where it drew a point; with fewer pixels drawn than resolved (a render
 	                                 // scale), the frame is read there, between its pixels
 	vec4 reactive;                   // x: 1 the full-size particle layer drawn this frame, y: the half-size one; z: a 60 Hz frame's
-	                                 // time over this one's (0: taken as 1)
+	                                 // time over this one's (0: taken as 1); w: this frame's share where things move (0: 0.35)
 } uTaa;
 layout(set = 1, binding = 6) uniform texture2D uVelocity;     // (the prepass's: each surface's move on screen; 1e4 where none was drawn)
 // The particles' layers (premultiplied: rgb their light, a their cover) - full size and half: where they are, this frame
@@ -71,6 +71,7 @@ void main()
 	ivec2 px = upscale ? clamp(ivec2(vUV * vec2(size)), ivec2(0), size - 1) : ivec2(gl_FragCoord.xy);
 	// This frame's neighbourhood: its mean and spread, and the nearest depth among it (edges move with what is in front)
 	vec3 m1 = vec3(0.0), m2 = vec3(0.0), center = vec3(0.0);
+	float centerW = 0.0;
 	float nearest = 0.0;
 	ivec2 nearestAt = px;
 	for (int y = -1; y <= 1; y++)
@@ -80,10 +81,18 @@ void main()
 			vec3 c = Weigh(Sane(texelFetch(sampler2D(uCurrent, uLinearClamp), q, 0).rgb));
 			vec3 yc = ToYCoCg(c);
 			m1 += yc; m2 += yc * yc;
-			if (x == 0 && y == 0) center = c;
+			// (this frame's colour here: not the one sample at the pixel but those round it too, each by how near it fell
+			// to this pixel's middle - the jitter moved them all; a single sample of detail finer than a pixel is one
+			// stripe or the other, and the history took a tenth of that swing every frame)
+			{
+				vec2 off = vec2(x, y) - uTaa.params.zw * vec2(size);
+				float w = exp(-2.29 * dot(off, off));
+				center += c * w; centerW += w;
+			}
 			float d = texelFetch(sampler2D(uDepth, uLinearClamp), q, 0).r;
 			if (d > nearest) { nearest = d; nearestAt = q; }
 		}
+	center /= max(centerW, 1e-4);
 	vec3 mean = m1 / 9.0, sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3(0.0)));
 	// (upscaling: this frame at this very point - between its pixels, where its jitter put the picture)
 	if (upscale) center = Weigh(textureLod(sampler2D(uCurrent, uLinearClamp), vUV + uTaa.params.zw, 0.0).rgb);
@@ -112,7 +121,16 @@ void main()
 	// (in pixels per 60th of a second, not per frame: at 144 fps a pan moved under half as far each frame and read as still -
 	// the history clung, then let go: the picture advanced unevenly, a judder over the whole view, the sky most)
 	float speed = length((vUV - prev) * vec2(outSize)) * (uTaa.reactive.z > 0.0 ? uTaa.reactive.z : 1.0);
-	float blend = mix(uTaa.params.y, 0.35, clamp(speed / 12.0, 0.0, 1.0));
+	// (this frame's share where nothing moves: by time above 60 Hz - less each frame, the history as long in seconds -
+	// but never more than a tenth: at 30 fps, by time, it was a fifth, and the picture followed each frame's jitter
+	// twice as far - fine detail flickering five times as much as at 60)
+	// (... and where things move, reactive.w: no longer a third of every frame. In a car everything outside it moves, all
+	// the time, tens of pixels a frame: at a third a frame the picture was three frames deep at 60 Hz and under two at
+	// 144 - no anti-aliasing left where it is needed most, the asphalt's grain and a wall's texture each frame's own
+	// samples: "lots of shimmering in the entire picture, in asphalt, walls". The history's fetch is a sharp one and the
+	// picture is sharpened after: what resampling softens is given back there. By time, as the still share is)
+	float still = min(uTaa.params.y, 0.1);
+	float blend = mix(still, max(still, uTaa.reactive.w > 0.0 ? uTaa.reactive.w : 0.35), clamp(speed / 12.0, 0.0, 1.0));
 	// (where particles are: this frame's - by how much of the pixel they make, their cover or their light)
 	float reactive = 0.0;
 	if (uTaa.reactive.x > 0.5)
@@ -137,9 +155,9 @@ void main()
 		blend = mix(blend, blend * 0.08, smoothstep(0.0, 0.5, disagree) * (1.0 - clamp(speed / 6.0, 0.0, 1.0)));
 	}
 	vec3 result = mix(FromYCoCg(history), center, blend);
-	// A light sharpen, by the neighbourhood's own contrast (what the resolve's filtering takes back)
-	vec3 meanRGB = FromYCoCg(mean);
-	float contrast = clamp(Luma(sigma) * 8.0, 0.0, 1.0);
-	result = max(result + (result - meanRGB) * 0.25 * (1.0 - contrast), vec3(0.0));
+	// (no sharpen here: done against this frame's neighbourhood - which moves with the jitter - it put the jitter back
+	// into the picture wherever detail is finer than a pixel, a ribbed door or a grille flickering at three times what
+	// the resolve alone leaves; and its result went into the history, sharpened again each frame. The finished picture
+	// is sharpened once, after this - tonemap.frag)
 	outColor = vec4(Sane(Unweigh(result)), 1.0);
 }

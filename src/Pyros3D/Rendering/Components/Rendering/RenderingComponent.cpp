@@ -19,6 +19,8 @@
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #endif
 #include <map>
+#include <set>
+#include <cmath>
 #include <string>
 #include <algorithm>
 #include <Pyros3D/Physics/Cloth/ClothComponent.h>
@@ -330,6 +332,330 @@ namespace p3d {
 		LOD = true;
 		lodRenderables.push_back(std::make_shared<Renderable>());
 		lodOwnMaterials.resize(LODLVL + 1, false);
+	}
+
+	namespace
+	{
+		// (a geometry's positions where they can be written: its attribute's own bytes, its packed buffer's, or a
+		// primitive's array - as the renderer reads them, SceneRenderer::SourceOf)
+		struct Positions { uchar* base = nullptr; size_t stride = 0; size_t count = 0; };
+		Positions AttributeOf(IGeometry* g, const char* name)
+		{
+			Positions p;
+			for (AttributeArray* aa : g->Attributes)
+			{
+				if (!aa) continue;
+				for (VertexAttribute* va : aa->Attributes)
+				{
+					if (!va || va->Name != name) continue;
+					if (!va->Data.empty()) { p.base = &va->Data[0]; p.stride = va->byteSize; p.count = va->Data.size() / std::max<size_t>(1, va->byteSize); return p; }
+					AttributeBuffer* ab = dynamic_cast<AttributeBuffer*>(aa);
+					if (ab && ab->Buffer && ab->BufferOffset > 0 && !ab->Buffer->CpuData.empty())
+					{
+						p.base = &ab->Buffer->CpuData[va->Offset]; p.stride = ab->BufferOffset;
+						p.count = (ab->Buffer->CpuData.size() - va->Offset + ab->BufferOffset - 12) / ab->BufferOffset;
+						return p;
+					}
+					return p;
+				}
+			}
+			PrimitiveGeometry* pg = dynamic_cast<PrimitiveGeometry*>(g);
+			const std::vector<Vec3>* v = pg ? (std::string(name) == "aPosition" ? &pg->tVertex : std::string(name) == "aNormal" ? &pg->tNormal : nullptr) : nullptr;
+			if (v && !v->empty()) { p.base = (uchar*)v->data(); p.stride = sizeof(Vec3); p.count = v->size(); }
+			return p;
+		}
+		Positions PositionsOf(IGeometry* g) { return AttributeOf(g, "aPosition"); }
+
+	}
+
+	// (a geometry bound to deform bones, process-wide: the bones its own numbers are - a model shared between components
+	// is bound once)
+	namespace
+	{
+		struct BoundKey { IGeometry* g; uint32 id; bool operator<(const BoundKey &o) const { return g != o.g ? g < o.g : id < o.id; } };
+		std::mutex g_boundGuard;
+		std::map<BoundKey, std::vector<uint32> > g_bound;
+	}
+
+	std::vector<RenderingMesh*> RenderingComponent::DeformedMeshes() const
+	{
+		std::vector<RenderingMesh*> out;
+		for (uint32 lod = 0; lod <= GetHighestLOD(); lod++)
+			if (const std::vector<RenderingMesh*>* ms = FindMeshes(lod)) for (RenderingMesh* m : *ms) if (m && m->Geometry) out.push_back(m);
+		for (RenderingMesh* m : shadowMeshes) if (m && m->Geometry) out.push_back(m);
+		return out;
+	}
+
+	// (a point's four nearest bones and their weights: by how near, to nothing at the radius - the nearest always some)
+	void RenderingComponent::NearestDeformBones(const f32* v, uint32* best, f32* weight) const
+	{
+		f32 bd[4] = { 1e30f, 1e30f, 1e30f, 1e30f };
+		for (int i = 0; i < 4; i++) best[i] = 0;
+		const auto consider = [&](const uint32 b) {
+			const f32 dx = deformBones[b].x - v[0], dy = deformBones[b].y - v[1], dz = deformBones[b].z - v[2], d = dx * dx + dy * dy + dz * dz;
+			if (d >= bd[3]) return;
+			int s = 3; while (s > 0 && bd[s - 1] > d) { bd[s] = bd[s - 1]; best[s] = best[s - 1]; s--; }
+			bd[s] = d; best[s] = b;
+		};
+		const f32 l[3] = { deformLo.x, deformLo.y, deformLo.z };
+		int32 c[3];
+		for (int a = 0; a < 3; a++) c[a] = std::max(0, std::min(deformN[a] - 1, (int32)std::floor((v[a] - l[a]) / deformCell)));
+		for (int32 z = std::max(0, c[2] - 1); z <= std::min(deformN[2] - 1, c[2] + 1); z++)
+			for (int32 y = std::max(0, c[1] - 1); y <= std::min(deformN[1] - 1, c[1] + 1); y++)
+				for (int32 x = std::max(0, c[0] - 1); x <= std::min(deformN[0] - 1, c[0] + 1); x++)
+					for (uint32 b : deformCells[x + deformN[0] * (y + deformN[1] * z)]) consider(b);
+		if (bd[0] >= 1e29f) for (uint32 b = 0; b < (uint32)deformBones.size(); b++) consider(b);     // (none near: the nearest of all)
+		f32 sum = 0.f;
+		for (int i = 0; i < 4; i++)
+		{
+			weight[i] = 0.f;
+			if (bd[i] >= 1e29f) continue;
+			const f32 q = std::max(0.f, 1.f - std::sqrt(bd[i]) / deformRadius);
+			weight[i] = i == 0 ? std::max(q * q, 1e-3f) : q * q;
+			sum += weight[i];
+		}
+		for (int i = 0; i < 4; i++) weight[i] /= sum;
+	}
+
+	void RenderingComponent::SetDeformBones(const std::vector<Vec3> &points, const f32 radius)
+	{
+		PYROS_PROFILE_SCOPE("RC.BindDeformBones");
+		deformBones = points;
+		deformPalettes.clear();
+		const size_t nb = points.size();
+		deformMove.assign(nb, Vec3()); deformTurn.assign(nb, Vec3()); deformCrumple.assign(nb, Vec3());
+		deformMatrices.assign(nb, Matrix()); deformMoved.assign(nb, 0);
+		if (!deformPalette) deformPalette = new RenderingMesh();
+		deformNear.assign(nb, std::vector<uint32>());
+		if (points.empty() || radius <= 0.f) return;
+		deformRadius = radius; deformCell = radius;
+		// (the bones in a grid of cells as big as the radius: a vertex looks in the 27 round its own)
+		Vec3 lo(1e30f, 1e30f, 1e30f), hi(-1e30f, -1e30f, -1e30f);
+		for (const Vec3 &b : points) { lo = Vec3(std::min(lo.x, b.x), std::min(lo.y, b.y), std::min(lo.z, b.z)); hi = Vec3(std::max(hi.x, b.x), std::max(hi.y, b.y), std::max(hi.z, b.z)); }
+		deformLo = lo;
+		const f32 l[3] = { lo.x, lo.y, lo.z }, h[3] = { hi.x, hi.y, hi.z };
+		for (int a = 0; a < 3; a++) deformN[a] = (int32)((h[a] - l[a]) / radius) + 1;
+		deformCells.assign((size_t)deformN[0] * deformN[1] * deformN[2], std::vector<uint32>());
+		for (uint32 i = 0; i < (uint32)nb; i++)
+		{
+			const f32 v[3] = { points[i].x, points[i].y, points[i].z };
+			int32 c[3];
+			for (int a = 0; a < 3; a++) c[a] = std::max(0, std::min(deformN[a] - 1, (int32)std::floor((v[a] - l[a]) / radius)));
+			deformCells[c[0] + deformN[0] * (c[1] + deformN[1] * c[2])].push_back(i);
+		}
+		// (each bone's neighbours: within the radius)
+		for (uint32 i = 0; i < (uint32)nb; i++)
+		{
+			int32 c[3]; const f32 v[3] = { points[i].x, points[i].y, points[i].z };
+			for (int a = 0; a < 3; a++) c[a] = std::max(0, std::min(deformN[a] - 1, (int32)std::floor((v[a] - l[a]) / radius)));
+			for (int32 z = std::max(0, c[2] - 1); z <= std::min(deformN[2] - 1, c[2] + 1); z++)
+				for (int32 y = std::max(0, c[1] - 1); y <= std::min(deformN[1] - 1, c[1] + 1); y++)
+					for (int32 x = std::max(0, c[0] - 1); x <= std::min(deformN[0] - 1, c[0] + 1); x++)
+						for (uint32 b : deformCells[x + deformN[0] * (y + deformN[1] * z)])
+						{
+							if (b == i) continue;
+							const f32 dx = points[b].x - v[0], dy = points[b].y - v[1], dz = points[b].z - v[2];
+							if (dx * dx + dy * dy + dz * dz <= radius * radius) deformNear[i].push_back(b);
+						}
+		}
+		std::set<IGeometry*> done;
+		for (RenderingMesh* rm : DeformedMeshes())
+		{
+			IGeometry* g = rm->Geometry;
+			if (!done.insert(g).second) continue;
+			const BoundKey key{ g, g->GetInstanceID() };
+			{
+				std::lock_guard<std::mutex> lock(g_boundGuard);
+				std::map<BoundKey, std::vector<uint32> >::const_iterator f = g_bound.find(key);
+				if (f != g_bound.end()) { deformPalettes[g] = f->second; continue; }
+			}
+			// (a skeleton of its own already: not this one's)
+			bool skinned = false;
+			for (AttributeArray* aa : g->Attributes) if (aa) for (VertexAttribute* va : aa->Attributes) if (va && va->Name == "aBonesID") skinned = true;
+			if (skinned) continue;
+			const Positions p = PositionsOf(g);
+			if (!p.base || !p.count) continue;
+			std::vector<Vec4> ids(p.count), weights(p.count);
+			std::map<uint32, uint32> local;
+			std::vector<uint32> palette;
+			for (size_t k = 0; k < p.count; k++)
+			{
+				f32 v[3]; memcpy(v, p.base + k * p.stride, sizeof(v));
+				uint32 best[4]; f32 w[4];
+				NearestDeformBones(v, best, w);
+				f32 id[4];
+				// (the bone's own number: every mesh of the component reads the one palette of all its bones - a palette of
+				// its own each, the bones round it, was 5000 bones a frame for one damaged car, past the renderer's 8192 with
+				// a few of them: the rest drawn unposed, the damage coming and going as the camera moved)
+				for (int i = 0; i < 4; i++)
+				{
+					if (w[i] <= 0.f) { id[i] = 0.f; continue; }
+					if (local.insert(std::make_pair(best[i], 0u)).second) palette.push_back(best[i]);
+					id[i] = (f32)best[i];
+				}
+				ids[k] = Vec4(id[0], id[1], id[2], id[3]); weights[k] = Vec4(w[0], w[1], w[2], w[3]);
+			}
+			AttributeBuffer* ab = new AttributeBuffer(Buffer::Type::Attribute, Buffer::Draw::Static);
+			ab->AddAttribute("aBonesID", Buffer::Attribute::Type::Vec4, ids.data(), p.count);
+			ab->AddAttribute("aBonesWeight", Buffer::Attribute::Type::Vec4, weights.data(), p.count);
+			ab->SendBuffer();
+			g->Attributes.push_back(ab);
+			g->buffersRevision++;
+			deformPalettes[g] = palette;
+			std::lock_guard<std::mutex> lock(g_boundGuard);
+			g_bound[key] = palette;
+		}
+	}
+
+	// (each bone's matrix from its move and turn - turned about its own point, then moved, in its meshes' own space - and
+	// handed to the meshes whose bones moved)
+	void RenderingComponent::ApplyDeformBones()
+	{
+		const size_t nb = deformBones.size();
+		for (size_t i = 0; i < nb; i++)
+		{
+			const Vec3 &P = deformBones[i], &d = deformMove[i];
+			const Vec3 t(deformTurn[i].x + deformCrumple[i].x, deformTurn[i].y + deformCrumple[i].y, deformTurn[i].z + deformCrumple[i].z);
+			deformMoved[i] = (d.x != 0.f || d.y != 0.f || d.z != 0.f || t.x != 0.f || t.y != 0.f || t.z != 0.f);
+			f32 R[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+			const f32 a = std::sqrt(t.x * t.x + t.y * t.y + t.z * t.z);
+			if (a > 1e-7f)
+			{
+				const f32 x = t.x / a, y = t.y / a, z = t.z / a, c = std::cos(a), s = std::sin(a), C = 1.f - c;
+				const f32 r[9] = { c + x * x * C, x * y * C - z * s, x * z * C + y * s,
+					y * x * C + z * s, c + y * y * C, y * z * C - x * s,
+					z * x * C - y * s, z * y * C + x * s, c + z * z * C };
+				memcpy(R, r, sizeof(R));
+			}
+			Matrix &m = deformMatrices[i];
+			for (int row = 0; row < 3; row++) for (int col = 0; col < 3; col++) m.m[col * 4 + row] = R[row * 3 + col];
+			m.m[3] = m.m[7] = m.m[11] = 0.f; m.m[15] = 1.f;
+			m.m[12] = P.x + d.x - (R[0] * P.x + R[1] * P.y + R[2] * P.z);
+			m.m[13] = P.y + d.y - (R[3] * P.x + R[4] * P.y + R[5] * P.z);
+			m.m[14] = P.z + d.z - (R[6] * P.x + R[7] * P.y + R[8] * P.z);
+		}
+		static const bool trace = getenv("PYROS_DEFORM_TRACE") != nullptr;
+		if (trace)
+		{
+			size_t moved = 0; f32 big = 0.f; size_t meshes = 0, known = 0;
+			for (size_t i = 0; i < nb; i++) { moved += deformMoved[i]; const f32* m = deformMatrices[i].m; big = std::max(big, std::fabs(m[0] - 1.f) + std::fabs(m[5] - 1.f) + std::fabs(m[10] - 1.f)); }
+			size_t sent = 0, largest = 0;
+			for (RenderingMesh* rm : DeformedMeshes()) { meshes++; known += deformPalettes.count(rm->Geometry); if (rm->BonesFrom) sent++; }
+			fprintf(stderr, "[deform] %p %zu meshes posed by its one palette of %zu bones\n", (void*)this, sent, nb); (void)largest;
+			fprintf(stderr, "[deform] %p apply: %zu bones, %zu moved, max diag off %.3f, %zu meshes (%zu with a palette)\n", (void*)this, nb, moved, big, meshes, known);
+		}
+		// (the one palette: every bone, sent once a frame for all the meshes it poses; a mesh none of whose bones moved
+		// stays unposed - drawn as it was, batched as it was)
+		if (!deformPalette) deformPalette = new RenderingMesh();
+		deformPalette->SkinningBones = deformMatrices;
+		RenderingMesh::NoteBonesForDraw(deformPalette);
+		for (RenderingMesh* rm : DeformedMeshes())
+		{
+			std::map<IGeometry*, std::vector<uint32> >::const_iterator f = deformPalettes.find(rm->Geometry);
+			if (f == deformPalettes.end()) continue;
+			bool any = false;
+			for (uint32 b : f->second) if (deformMoved[b]) { any = true; break; }
+			rm->BonesFrom = any ? deformPalette : NULL;
+		}
+	}
+
+	void RenderingComponent::SetDeformBoneMoves(const std::vector<Vec3> &move, const std::vector<Vec3> &turn)
+	{
+		const size_t nb = deformBones.size();
+		if (move.size() != nb || turn.size() != nb) return;
+		PYROS_PROFILE_SCOPE("RC.DeformBones");
+		deformMove = move; deformTurn = turn; deformCrumple.assign(nb, Vec3());
+		ApplyDeformBones();
+	}
+
+	uint32 RenderingComponent::PushDeformBones(const Vec3 &centre, const Vec3 &direction, const f32 depth, const f32 radius, const f32 reach, const f32 buckle, const f32 crumple)
+	{
+		const size_t nb = deformBones.size();
+		if (!nb || depth <= 0.f || radius <= 0.f) return 0;
+		PYROS_PROFILE_SCOPE("RC.PushDeformBones");
+		const auto hash = [](const f32 x, const f32 y, const f32 z) { f32 h = std::sin(x * 127.1f + y * 311.7f + z * 74.7f) * 43758.5453f; return h - std::floor(h); };
+		const f32 r2 = radius * radius, rc = std::max(reach, 1e-3f);
+		std::vector<uint32> pushed;
+		for (uint32 i = 0; i < (uint32)nb; i++)
+		{
+			const Vec3 &P = deformBones[i];
+			const f32 qx = P.x - centre.x, qy = P.y - centre.y, qz = P.z - centre.z;
+			const f32 along = qx * direction.x + qy * direction.y + qz * direction.z;
+			if (along >= rc || along <= -radius) continue;
+			const f32 lx = qx - direction.x * along, ly = qy - direction.y * along, lz = qz - direction.z * along;
+			const f32 lat2 = lx * lx + ly * ly + lz * lz;
+			if (lat2 >= r2) continue;
+			f32 wl = 1.f - lat2 / r2; wl *= wl;
+			const f32 wa = along <= 0.f ? 1.f : std::pow(1.f - along / rc, 1.5f);
+			const f32 m = depth * wl * wa;
+			// (buckled: where the push runs out, out to the side and up - by the bone, the same fold every time)
+			const f32 b = depth * buckle * wl * 4.f * wa * (1.f - wa) * (0.4f + 0.6f * hash(P.x, P.y, P.z));
+			const f32 ll = std::sqrt(lat2) + 1e-4f;
+			deformMove[i].x += direction.x * m + lx / ll * b * 0.6f;
+			deformMove[i].y += direction.y * m + ly / ll * b * 0.6f + b * 0.5f;
+			deformMove[i].z += direction.z * m + lz / ll * b * 0.6f;
+			// (crumpled: turned about an axis of its own, as much as it was pushed)
+			if (crumple > 0.f)
+			{
+				const f32 ang = m * crumple * (0.5f + hash(P.z, P.x, P.y));
+				f32 ax = hash(P.x + 3.f, P.y, P.z) - 0.5f, ay = hash(P.x, P.y + 5.f, P.z) - 0.5f, az = hash(P.x, P.y, P.z + 7.f) - 0.5f;
+				const f32 al = std::sqrt(ax * ax + ay * ay + az * az) + 1e-6f;
+				deformCrumple[i].x += ax / al * ang; deformCrumple[i].y += ay / al * ang; deformCrumple[i].z += az / al * ang;
+			}
+			pushed.push_back(i);
+		}
+		if (pushed.empty()) return 0;
+		// (and turned as the shape bends round it: from how its neighbours moved against it - for a turn w, each
+		// neighbour at r moved w x r more, and r x (w x r) over |r|^2, averaged about it, is 2/3 of w)
+		std::set<uint32> turnThese(pushed.begin(), pushed.end());
+		for (uint32 i : pushed) for (uint32 j : deformNear[i]) turnThese.insert(j);
+		for (uint32 i : turnThese)
+		{
+			f32 w[3] = { 0, 0, 0 }; uint32 n = 0;
+			const Vec3 &P = deformBones[i], &u = deformMove[i];
+			for (uint32 j : deformNear[i])
+			{
+				const f32 rx = deformBones[j].x - P.x, ry = deformBones[j].y - P.y, rz = deformBones[j].z - P.z;
+				const f32 dx = deformMove[j].x - u.x, dy = deformMove[j].y - u.y, dz = deformMove[j].z - u.z;
+				const f32 rr = rx * rx + ry * ry + rz * rz;
+				if (rr < 1e-8f) continue;
+				w[0] += (ry * dz - rz * dy) / rr; w[1] += (rz * dx - rx * dz) / rr; w[2] += (rx * dy - ry * dx) / rr;
+				n++;
+			}
+			deformTurn[i] = n ? Vec3(w[0], w[1], w[2]) * (1.5f / (f32)n) : Vec3();
+		}
+		ApplyDeformBones();
+		return (uint32)pushed.size();
+	}
+
+	Vec3 RenderingComponent::DeformPoint(const Vec3 &p) const
+	{
+		if (deformBones.empty() || deformMatrices.size() != deformBones.size()) return p;
+		const f32 v[3] = { p.x, p.y, p.z };
+		uint32 best[4]; f32 w[4];
+		NearestDeformBones(v, best, w);
+		Vec3 out(0.f, 0.f, 0.f);
+		for (int i = 0; i < 4; i++)
+		{
+			if (w[i] <= 0.f) continue;
+			const f32* m = deformMatrices[best[i]].m;
+			out.x += w[i] * (m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12]);
+			out.y += w[i] * (m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13]);
+			out.z += w[i] * (m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]);
+		}
+		return out;
+	}
+
+	void RenderingComponent::ClearDeformBoneMoves()
+	{
+		if (getenv("PYROS_DEFORM_TRACE")) fprintf(stderr, "[deform] %p clear: %zu bones\n", (void*)this, deformBones.size());
+		std::fill(deformMove.begin(), deformMove.end(), Vec3());
+		std::fill(deformTurn.begin(), deformTurn.end(), Vec3());
+		std::fill(deformCrumple.begin(), deformCrumple.end(), Vec3());
+		std::fill(deformMoved.begin(), deformMoved.end(), (uint8)0);
+		for (Matrix &m : deformMatrices) m = Matrix();
+		for (RenderingMesh* rm : DeformedMeshes()) if (rm->BonesFrom == deformPalette) rm->BonesFrom = NULL;
+		if (deformPalette) { deformPalette->SkinningBones.clear(); RenderingMesh::NoteBonesForDraw(deformPalette); }
 	}
 
 	bool RenderingComponent::AddSimplifiedLOD(const f32 ratio, const f32 reach)
@@ -1288,6 +1614,7 @@ namespace p3d {
 	}
 	RenderingComponent::~RenderingComponent()
 	{
+		delete deformPalette; deformPalette = NULL;     // (its meshes, posed by it, go with it below)
 		if (autoLodWaiting) g_autoLodWaiting.erase(std::remove(g_autoLodWaiting.begin(), g_autoLodWaiting.end(), this), g_autoLodWaiting.end());
 		if (autoImpostorWaiting) g_impostorWaiting.erase(std::remove(g_impostorWaiting.begin(), g_impostorWaiting.end(), this), g_impostorWaiting.end());
 		if (animatedSlot >= 0) SetActiveSkeletonAnimation(NULL);

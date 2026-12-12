@@ -74,6 +74,7 @@ struct PlayerManifest
 	std::string startupScene;              // project-relative, e.g. "scenes/Level1.json"
 	std::string touchControls;             // ("touchControls": the game's layout of on-screen controls, project-relative - TouchControls)
 	std::string serverPublicKey;           // pinned when joining with --connect; empty = any server
+	std::string launcher;                  // Windows: the game's own launcher beside it ("launcher"): started without it, that is run instead
 	int width = 1280;
 	int height = 720;
 	bool fullscreen = false;
@@ -282,6 +283,8 @@ private:
 	// shown while LoadGameScene runs (game.json "loadingScreen")
 	void OpenLoadingScreen();
 	LoadingScreen loadingScreen;
+	bool loadedOk = false;
+	std::chrono::steady_clock::time_point heldSince;
 	DevConsole console;
 	void UpdateConsole();
 	AudioManager* audio;

@@ -819,6 +819,7 @@ namespace p3d {
 		PYROS_PROFILE_SCOPE("Physics.Update");
 
 		if (m_world.index1 == 0) return;
+		m_hits.clear();     // (GetHits: this update's)
 
 		// Fixed-step accumulator: variable frame dt (especially under load)
 		// was detonating contact islands so containment looked like walls crumbled.
@@ -892,6 +893,7 @@ namespace p3d {
 			}
 
 			b3World_Step(m_world, fixed, 4);
+			if (!m_hitListeners.empty()) CollectHits();
 			timeInterval -= (f64)fixed;
 			++taken;
 		}
@@ -1475,6 +1477,7 @@ namespace p3d {
 	void Box3DPhysics::RemovePhysicsComponent(IPhysicsComponent* pcomp)
 	{
 		if (!pcomp->RigidBodyRegistered()) return;
+		m_hitListeners.erase(pcomp); m_hits.erase(pcomp);
 
 		for (size_t i = 0; i < m_vehicles.size(); ++i)
 		{
@@ -1628,6 +1631,78 @@ namespace p3d {
 		Box3DBodyHandles* handles = GetHandles(pcomp);
 		if (!handles || handles->body.index1 == 0) return;
 		b3Body_SetAwake(handles->body, true);
+	}
+
+	// (each step's hits - a step's events are gone after the next - kept for the bodies listened to)
+	void Box3DPhysics::CollectHits()
+	{
+		const b3ContactEvents ev = b3World_GetContactEvents(m_world);
+		for (int i = 0; i < ev.hitCount; ++i)
+		{
+			const b3ContactHitEvent &h = ev.hitEvents[i];
+			IPhysicsComponent* a = ComponentFromShape(h.shapeIdA);
+			IPhysicsComponent* b = ComponentFromShape(h.shapeIdB);
+			for (int side = 0; side < 2; ++side)
+			{
+				IPhysicsComponent* me = side == 0 ? a : b;
+				if (!me || !m_hitListeners.count(me)) continue;
+				std::vector<Contact> &list = m_hits[me];
+				if (list.size() >= 64) continue;
+				Contact c;
+				c.point = FromB3Pos(h.point);
+				c.normal = side == 0 ? FromB3(h.normal) : FromB3(h.normal) * -1.f;     // (from it to what struck it)
+				c.speed = h.approachSpeed;
+				c.other = side == 0 ? b : a;
+				list.push_back(c);
+			}
+		}
+	}
+
+	void Box3DPhysics::GetHits(IPhysicsComponent *pcomp, std::vector<Contact> &out)
+	{
+		out.clear();
+		Box3DBodyHandles* handles = GetHandles(pcomp);
+		if (!handles || handles->body.index1 == 0) return;
+		if (m_hitListeners.insert(pcomp).second) b3Body_EnableHitEvents(handles->body, true);
+		std::map<IPhysicsComponent*, std::vector<Contact> >::iterator f = m_hits.find(pcomp);
+		if (f != m_hits.end()) out.swap(f->second);
+	}
+
+	void Box3DPhysics::GetContacts(IPhysicsComponent *pcomp, std::vector<Contact> &out)
+	{
+		out.clear();
+		Box3DBodyHandles* handles = GetHandles(pcomp);
+		if (!handles || handles->body.index1 == 0) return;
+		const int capacity = b3Body_GetContactCapacity(handles->body);
+		if (capacity <= 0) return;
+		std::vector<b3ContactData> data((size_t)capacity);
+		const int n = b3Body_GetContactData(handles->body, data.data(), capacity);
+		for (int i = 0; i < n; ++i)
+		{
+			const b3ContactData &c = data[i];
+			const b3BodyId a = b3Shape_GetBody(c.shapeIdA);
+			const bool weAreA = B3_ID_EQUALS(a, handles->body);
+			const b3Pos centreA = b3Body_GetWorldCenterOfMass(a);
+			IPhysicsComponent* other = ComponentFromShape(weAreA ? c.shapeIdB : c.shapeIdA);
+			for (int m = 0; m < c.manifoldCount; ++m)
+			{
+				const b3Manifold &mf = c.manifolds[m];
+				// (the manifold's normal runs from A to B: from this body to the other, whichever it is)
+				const Vec3 nrm = weAreA ? FromB3(mf.normal) : FromB3(mf.normal) * -1.f;
+				for (int k = 0; k < mf.pointCount; ++k)
+				{
+					const b3ManifoldPoint &mp = mf.points[k];
+					if (mp.separation > 0.02f) continue;     // (speculative: not touching yet)
+					Contact ct;
+					ct.point = FromB3Pos(centreA) + FromB3(mp.anchorA);
+					ct.normal = nrm;
+					ct.impulse = mp.totalNormalImpulse;
+					ct.speed = mp.normalVelocity < 0.f ? -mp.normalVelocity : 0.f;
+					ct.other = other;
+					out.push_back(ct);
+				}
+			}
+		}
 	}
 
 	Vec3 Box3DPhysics::GetLinearVelocity(IPhysicsComponent *pcomp)

@@ -87,6 +87,16 @@ float SunShadowCheap(vec3 worldPos, vec3 n)
 	return textureLod(sampler2DShadow(uShadowAtlas, uShadowCompare), vec3(at, ndc.z), 0.0);
 }
 
+// How far past the sun's shadows a point is: 0 within their reach, 1 beyond it (from the last fifth of it on). Out there
+// nothing shades anything - SunShadow is 1 - and a thing that shades itself, a tree's crown, has to be told so another
+// way (surface.frag)
+float SunShadowPast(vec3 worldPos)
+{
+	if (uShadow.params.y < 0.5) return 0.0;
+	float depth = dot(worldPos - uFrame.cameraPosition.xyz, uShadow.cameraForward.xyz);
+	return smoothstep(0.8, 1.0, depth / max(uShadow.params.z, 1.0));
+}
+
 int SunCascade(vec3 worldPos)
 {
 	float depth = dot(worldPos - uFrame.cameraPosition.xyz, uShadow.cameraForward.xyz);

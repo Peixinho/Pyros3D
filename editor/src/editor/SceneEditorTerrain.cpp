@@ -2562,6 +2562,7 @@ bool SceneEditor::BakeOctahedralImpostor(const json& a, json& out, std::string& 
 	Texture::ForgetShared(project->AbsolutePath(nrmRel));
 	out["albedo"] = albRel; out["normal"] = nrmRel;
 	out["frames"] = N; out["radius"] = radius; out["centre"] = centreY; out["sphere"] = bake.fullSphere;
+	out["depth"] = true;     // (its normal atlas in the depth layout - GenericShaderMaterial::SetImpostorDepth, FarForest's "depth")
 	return true;
 }
 

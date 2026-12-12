@@ -80,6 +80,8 @@ namespace p3d {
 		virtual void SetLinearVelocity(const Vec3 &velocity);
 		virtual void Activate();
 		virtual Vec3 GetLinearVelocity();
+		void GetContacts(std::vector<IPhysics::Contact> &out) { if (PhysicsEngine) PhysicsEngine->GetContacts(this, out); else out.clear(); }
+		void GetHits(std::vector<IPhysics::Contact> &out) { if (PhysicsEngine) PhysicsEngine->GetHits(this, out); else out.clear(); }
 		virtual Vec3 GetAngularVelocity();
 		virtual void ApplyCentralForce(const Vec3 &force);
 		virtual void ApplyCentralImpulse(const Vec3 &impulse);

@@ -373,12 +373,22 @@ namespace p3d {
 		// Bone Offset Matrix
 		std::map<int32, Matrix> BoneOffsetMatrix;
 
+		// Bounds the vertices do not tell: where its vertex stage puts it is elsewhere and bigger than its vertices (an
+		// ImpostorQuad - a +-1 square at the origin, drawn turned to the eye about its tree's middle, the tree's radius
+		// wide). The renderer then culls it by SetStatedBounds' box and sphere, not by its vertices - by those, the GPU's
+		// instance culling tested a 1.4 m sphere at each tree's foot, and a tree whose foot was below the screen went:
+		// Laguna Seca's oaks "front culled"
+		void SetStatedBounds(const Vec3 &lo, const Vec3 &hi, const Vec3 &centre, const f32 radius)
+		{ minBounds = lo; maxBounds = hi; BoundingSphereCenter = centre; BoundingSphereRadius = radius; statedBounds = true; }
+		bool HasStatedBounds() const { return statedBounds; }
+
 	protected:
 
 		f32 BoundingSphereRadius;
 		Vec3 BoundingSphereCenter;
 		Vec3 maxBounds;
 		Vec3 minBounds;
+		bool statedBounds = false;
 
 		// Internal ID
 		static std::atomic<uint32> _InternalID;   // (atomic: geometry is made on other threads too - automatic levels of detail)

@@ -129,6 +129,9 @@ namespace p3d {
 		// next update while this frame is still being drawn. Until taken, the
 		// bones themselves.
 		std::vector<Matrix> DrawSkinningBones, DrawShadowSkinningBones;
+		// Posed by another's bones: a palette shared by every mesh of a component (its damage bones - SetDeformBones),
+		// sent once a frame however many of its meshes use it. NULL: its own (SkinningBones)
+		RenderingMesh* BonesFrom = NULL;
 		uint32 DrawBonesTakenAt = 0;
 		int32 DrawBoneSlot = -1;
 		const std::vector<Matrix> &BonesToDraw() const { return (DrawBonesTakenAt == GameObject::s_drawEpoch && GameObject::s_drawEpoch != 0) ? DrawSkinningBones : SkinningBones; }
@@ -353,6 +356,26 @@ namespace p3d {
 		// to `reach` metres. Only where the nearest level is a Model read from
 		// a file; returns whether it took.
 		bool AddSimplifiedLOD(const f32 ratio, const f32 reach = 1e9f);
+		// Bones that bend its shape after it was made - a body dented, crushed, buckled - for a model made without a
+		// skeleton. SetDeformBones binds every vertex of its meshes (every level of detail, and its shadow's) to the nearest
+		// four of `points` (in their own space) within `radius`, once - a geometry shared with another component that bound
+		// the same is bound once. SetDeformBoneMoves then places each bone: moved by `move` and turned by `turn` (an axis
+		// times an angle, radians) about its own point; the GPU skins the meshes as it does a skeleton's, their normals
+		// turned with them. A mesh none of whose bones moved is drawn as it was made, at no cost. ClearDeformBoneMoves puts
+		// them all back.
+		void SetDeformBones(const std::vector<Vec3> &points, const f32 radius);
+		void SetDeformBoneMoves(const std::vector<Vec3> &move, const std::vector<Vec3> &turn);
+		// A blow on its bones: those within `radius` across `direction` (unit, into the shape) of `centre` pushed along it
+		// by `depth` - all of it at the centre and in front of it, less and less to `reach` behind (a crumple zone);
+		// pushed out sideways and up by `buckle` (a share of depth) where the push runs out, and each turned as the push
+		// bends the shape round it plus `crumple` radians a metre pushed about an axis of its own (folds). Added to what
+		// it had; the GPU's skin then follows. Returns how many bones moved.
+		uint32 PushDeformBones(const Vec3 &centre, const Vec3 &direction, const f32 depth, const f32 radius, const f32 reach, const f32 buckle, const f32 crumple);
+		// Where a point of its meshes' own space is now - the bones' moves at it, as its vertices there are (a lamp, an
+		// exhaust's flame on a bent body)
+		Vec3 DeformPoint(const Vec3 &p) const;
+		void ClearDeformBoneMoves();
+		uint32 GetDeformBoneCount() const { return (uint32)deformBones.size(); }
 		// Levels of detail nobody had to ask for. A model of some weight (not
 		// one that is skinned) gets simplified levels by itself, taking over at
 		// distances that go by how big it is in the world: half its triangles
@@ -898,6 +921,20 @@ namespace p3d {
 
 		// List of Meshes of this Model
 		std::map< uint32, std::vector<RenderingMesh*> > Meshes;
+		// (Deform: each geometry's positions as they were before its first push)
+		// (Deform, the cage: each geometry's shape as made, what Deform added to each vertex, and its box as made)
+		// (SetDeformBones: the bones, and for each geometry bound the bones its own bone numbers are)
+		std::vector<Vec3> deformBones, deformMove, deformTurn, deformCrumple;
+		RenderingMesh* deformPalette = NULL;     // (every bone's matrix, one palette its posed meshes share - RenderingMesh::BonesFrom)
+		std::vector<std::vector<uint32> > deformNear;     // (each bone's neighbours: its turn from how they moved)
+		std::vector<Matrix> deformMatrices;
+		std::vector<uint8> deformMoved;
+		f32 deformRadius = 0.f, deformCell = 0.f; Vec3 deformLo; int32 deformN[3] = { 0, 0, 0 };
+		std::vector<std::vector<uint32> > deformCells;
+		std::map<IGeometry*, std::vector<uint32> > deformPalettes;
+		void NearestDeformBones(const f32* v, uint32* best, f32* weight) const;
+		void ApplyDeformBones();
+		std::vector<RenderingMesh*> DeformedMeshes() const;
 
 		// Skeleton
 		std::map<StringID, Bone> skeleton;

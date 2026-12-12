@@ -44,6 +44,14 @@ namespace p3d {
 		void SetBlend(const f32 metres) { blend = metres > 0.f ? metres : 0.f; }
 		f32 GetBlend() const { return blend; }
 
+		// Live: seen again as soon as it has been seen, a view a frame - a probe carried along (a car's surroundings for
+		// its paint, six frames old at most), not a room's, seen once. And how near it starts to see: what stands
+		// within this of it is not in its picture - the car that carries it, with the probe a little above its roof
+		void SetLive(const bool on) { live = on; }
+		bool IsLive() const { return live; }
+		void SetNear(const f32 metres) { nearZ = metres > 0.01f ? metres : 0.01f; }
+		f32 GetNear() const { return nearZ; }
+
 		// See it again
 		void Capture() { captureRevision++; }
 		// (the renderer sees it again whenever this changes - Capture() asked for it)
@@ -56,6 +64,7 @@ namespace p3d {
 		Vec3 extents;
 		f32 blend;
 		uint32 captureRevision = 1;
+		bool live = false; f32 nearZ = 0.05f;
 	};
 
 	// Every probe of the process

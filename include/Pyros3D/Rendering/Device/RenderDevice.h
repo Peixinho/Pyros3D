@@ -225,6 +225,9 @@ namespace p3d { namespace gfx {
 		virtual void DispatchIndirect(Buffer args, uint64_t offset) = 0;
 		virtual void CopyBuffer(Buffer from, uint64_t fromOffset, Buffer to, uint64_t toOffset, uint64_t size) = 0;
 		virtual void CopyTexture(Texture from, Texture to) = 0;
+		// A texture's first mip into one mip of another, its size that mip's (a picture's mip chain made on the GPU -
+		// a SceneView's, SetMipmaps: each level drawn into a texture of its own, then copied in)
+		virtual void CopyTextureToMip(Texture from, Texture to, uint32_t toMip) = 0;
 		virtual void Timestamp(QueryPool pool, uint32_t index) = 0;
 		virtual void BeginMarker(const char* name) = 0;
 		virtual void EndMarker() = 0;

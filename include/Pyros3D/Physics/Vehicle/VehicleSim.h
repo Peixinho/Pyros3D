@@ -170,6 +170,16 @@ namespace p3d {
 		f32 absSlipBase = 1.0f;        // slip target scale at level 0 (1 = the tyre's peak)
 		f32 absSlipPerLevel = 0.03f;   // each ABS level tightens the target by this
 		f32 absMinSpeed = 1.5f;        // m/s below which ABS is off
+		// A cycling ABS (absCycle): as a car's - a valve an axle (both wheels the same pressure: no pull to a side), by
+		// the axle's wheel that slips most: it dumps once that wheel is past absHigh x the target and keeps dumping until
+		// it is back under absLow x it, then builds back up. absDump and absApply fast enough for 10-20 cycles a second.
+		// The wheels run round the target, past the tyre's peak and back, and brake on the average of that: less than the
+		// peak held. Off: each wheel held at the target exactly - the best stop there is, whatever the pedal
+		bool absCycle = false;
+		f32 absHigh = 1.35f;           // x the target slip: past it the valve dumps
+		f32 absLow = 0.6f;             // x the target slip: under it the valve stops dumping and builds back up
+		f32 absDump = 12.f;            // share of the pressure let out a second, dumping
+		f32 absApply = 3.f;            // share of the pressure let back a second, rebuilding
 		int tcLevel = 3;               // 0 off .. 10
 		f32 tcLowSpeed = 8.f;          // m/s: under this the slip is read as slip speed over it (no cut off the line)
 		f32 tcFloor = 0.25f;           // the least of the throttle traction control leaves
@@ -208,6 +218,8 @@ namespace p3d {
 		f32 steeringWheelAngle = 0.f; // rad
 		Vec3 acceleration;      // car frame, m/s^2 (x right, y up, z back)
 		bool absActive = false, tcActive = false, limiter = false;
+		f32 absValveFront = 1.f, absValveRear = 1.f;   // the cycling ABS: the share of the pressure each axle's valve lets through
+		uint32 absDumps = 0;                           // ... and how many times its valves have dumped (a cycle each), all told
 		f32 ffb = 0.f;          // -1..1 force feedback (+ turns the wheel right)
 		f32 ffbRumble = 0.f;    // the surfaces' share of it
 		f32 aligningTorque = 0.f; // N m at the kingpins
@@ -303,6 +315,9 @@ namespace p3d {
 		VehicleConfig cfg;
 		uint32 callback = 0;
 		Wheel wheels[4];
+		f32 absAxleValve[2] = { 1.f, 1.f };      // (the cycling ABS: a channel an axle - front, rear)
+		bool absAxleDump[2] = { false, false };
+		uint32 absDumps = 0;
 
 		// inputs
 		f32 inSteer = 0.f, inThrottle = 0.f, inBrake = 0.f, inClutch = 0.f;

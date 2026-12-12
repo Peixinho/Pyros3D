@@ -63,6 +63,8 @@ namespace p3d
 		m->SetReflectivity(Reflectivity);
 		m->SetMetallic(Metallic);
 		m->SetRoughness(Roughness);
+		m->SetClearcoat(Clearcoat);
+		m->SetGrain(Grain);
 		m->SetSSRStrength(GetSSRStrength());
 		m->SetAlphaCutoff(AlphaCutoff);
 		if (Subsurface.w > 0.f) m->SetSubsurface(Vec3(Subsurface.x, Subsurface.y, Subsurface.z), Subsurface.w);
@@ -251,6 +253,10 @@ namespace p3d
 	void GenericShaderMaterial::SetAlphaCutoff(const f32 cutoff)
 	{
 		AlphaCutoff = cutoff;
+	}
+	void GenericShaderMaterial::SetAlphaTest(const bool on)
+	{
+		if (on) shaderID |= ShaderUsage::AlphaTest; else shaderID &= ~(ShaderOptions)ShaderUsage::AlphaTest;
 	}
 	void GenericShaderMaterial::SetRefractMap(const std::shared_ptr<Texture> &refractmap)
 	{

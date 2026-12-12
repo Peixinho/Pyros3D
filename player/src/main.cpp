@@ -20,6 +20,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>
 #endif
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -136,6 +137,27 @@ int main(int argc, char** argv)
 			return 0;
 		}
 
+#ifdef _WIN32
+	// A game with a launcher of its own (game.json "launcher": "GT3 Sim.exe" - it updates the game, then starts it):
+	// started any other way - its exe opened by hand - the launcher is run instead, and this goes. The launcher says
+	// it started it with PYROS_LAUNCHED in the environment.
+	{
+		const PlayerManifest &pm = PlayerManifestInstance();
+		const char* launched = getenv("PYROS_LAUNCHED");
+		if (!pm.launcher.empty() && !(launched && *launched))
+		{
+			wchar_t me[MAX_PATH] = {};
+			GetModuleFileNameW(nullptr, me, MAX_PATH);
+			const std::filesystem::path launcher = std::filesystem::path(me).parent_path() / std::filesystem::u8path(pm.launcher);
+			std::error_code ec;
+			if (std::filesystem::exists(launcher, ec))
+			{
+				ShellExecuteW(nullptr, L"open", launcher.wstring().c_str(), nullptr, launcher.parent_path().wstring().c_str(), SW_SHOWNORMAL);
+				return 0;
+			}
+		}
+	}
+#endif
 	PyrosPlayer* game = new PyrosPlayer();
 	game->SetLaunchArgs(argc, argv);
 	game->Init();

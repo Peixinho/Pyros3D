@@ -214,6 +214,7 @@ namespace p3d { namespace gfx {
 			void DispatchIndirect(Buffer args, uint64_t offset) override;
 			void CopyBuffer(Buffer from, uint64_t fo, Buffer to, uint64_t too, uint64_t size) override;
 			void CopyTexture(Texture from, Texture to) override;
+			void CopyTextureToMip(Texture from, Texture to, uint32_t toMip) override;
 			void Timestamp(QueryPool, uint32_t) override {}
 			void BeginMarker(const char* n) override { if (pass) wgpuRenderPassEncoderPushDebugGroup(pass, Str(n)); }
 			void EndMarker() override { if (pass) wgpuRenderPassEncoderPopDebugGroup(pass); }
@@ -429,6 +430,15 @@ namespace p3d { namespace gfx {
 			if (!a || !b) return;
 			WGPUTexelCopyTextureInfo s = {}; s.texture = a->texture; WGPUTexelCopyTextureInfo d = {}; d.texture = b->texture;
 			WGPUExtent3D e = { a->desc.width, a->desc.height, a->desc.depthOrLayers };
+			wgpuCommandEncoderCopyTextureToTexture(encoder, &s, &d, &e);
+		}
+		void WebGPUCommandList::CopyTextureToMip(Texture from, Texture to, uint32_t toMip)
+		{
+			TextureRec* a = dev->textures.Get(from.id); TextureRec* b = dev->textures.Get(to.id);
+			EndPass();
+			if (!a || !b || toMip >= b->desc.mips) return;
+			WGPUTexelCopyTextureInfo s = {}; s.texture = a->texture; WGPUTexelCopyTextureInfo d = {}; d.texture = b->texture; d.mipLevel = toMip;
+			WGPUExtent3D e = { std::min(a->desc.width, std::max(1u, b->desc.width >> toMip)), std::min(a->desc.height, std::max(1u, b->desc.height >> toMip)), 1 };
 			wgpuCommandEncoderCopyTextureToTexture(encoder, &s, &d, &e);
 		}
 

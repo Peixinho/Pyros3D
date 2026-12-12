@@ -58,14 +58,16 @@ void main()
 		mat3 turn = mat3(normalize(model[0].xyz), normalize(model[1].xyz), normalize(model[2].xyz));
 		float radius = uDraw.uvTransform.x, centre = uDraw.uvTransform.y;
 		vec3 centreWorld = (model * vec4(0.0, centre, 0.0, 1.0)).xyz;
-		vec3 toEye = transpose(turn) * (uFrame.cameraPosition.xyz - centreWorld);
+		// (the eye where the tree's own units have it, from its centre: the fragment stage's ray to it from each point of
+		// the quad - its depth parallax - and, normalized, the way that picks the views)
+		vec3 toEye = inverse(mat3(model)) * (uFrame.cameraPosition.xyz - centreWorld);
 		vec3 eye = dot(toEye, toEye) > 1e-12 ? normalize(toEye) : vec3(0.0, 0.0, 1.0);     // (fast math: no normalize of nothing)
 		// (the basis each baked view was taken with: right = up x the view's way, up = way x right)
 		vec3 up0 = abs(eye.y) > 0.999 ? vec3(0.0, 0.0, -1.0) : vec3(0.0, 1.0, 0.0);
 		vec3 right = normalize(cross(up0, eye)), up = cross(eye, right);
 		vec3 local = (right * aPosition.x + up * aPosition.y) * radius;
 		vec4 world = vec4(centreWorld + mat3(model) * local, 1.0);
-		vImpostorPoint = local; vImpostorEye = eye;
+		vImpostorPoint = local; vImpostorEye = dot(toEye, toEye) > 1e-12 ? toEye : eye;
 		vImpostorX = turn[0]; vImpostorY = turn[1]; vImpostorZ = turn[2];
 		vNormal = turn * eye;
 		vTint = InstanceTint();

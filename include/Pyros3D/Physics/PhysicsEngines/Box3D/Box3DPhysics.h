@@ -94,6 +94,8 @@ namespace p3d {
 		virtual void SetAngularVelocity(IPhysicsComponent *pcomp, const Vec3 &velocity);
 		virtual void SetLinearVelocity(IPhysicsComponent *pcomp, const Vec3 &velocity);
 		virtual void Activate(IPhysicsComponent *pcomp);
+		virtual void GetContacts(IPhysicsComponent *pcomp, std::vector<Contact> &out);
+		virtual void GetHits(IPhysicsComponent *pcomp, std::vector<Contact> &out);
 		virtual Vec3 GetLinearVelocity(IPhysicsComponent *pcomp);
 		virtual Vec3 GetAngularVelocity(IPhysicsComponent *pcomp);
 		virtual void ApplyCentralForce(IPhysicsComponent *pcomp, const Vec3 &force);
@@ -163,6 +165,10 @@ namespace p3d {
 
 		void ProcessCollisionEvents();
 		std::set<std::pair<IPhysicsComponent*, IPhysicsComponent*> > m_touchingPairs;
+		// (GetHits: the bodies listened to, and what struck each in this update's steps)
+		std::set<IPhysicsComponent*> m_hitListeners;
+		std::map<IPhysicsComponent*, std::vector<Contact> > m_hits;
+		void CollectHits();
 		std::vector<IPhysicsComponent*> m_vehicles;
 
 		// Forces asked for since the last Update, and what is owed from

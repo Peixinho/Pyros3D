@@ -14,6 +14,7 @@
 #include <Pyros3D/Core/Projection/Projection.h>
 #include <Pyros3D/Other/Export.h>
 #include <memory>
+#include <vector>
 #include <functional>
 
 namespace p3d {
@@ -106,6 +107,15 @@ namespace p3d {
 		// through the body's center of mass - no torque component) rather
 		// than the full force/impulse-at-point Bullet API surface, to
 		// keep this additive without chasing every overload.
+		// What a body touches now: each point where, in the world, the way from it to what it touches (normal), how hard
+		// it was pressed this step (impulse, N s) and how fast the two came together (speed, m/s - 0 resting). An engine
+		// without them lists none.
+		struct Contact { Vec3 point, normal; f32 impulse = 0.f, speed = 0.f; IPhysicsComponent* other = nullptr; };
+		virtual void GetContacts(IPhysicsComponent *pcomp, std::vector<Contact> &out) { out.clear(); }
+		// What struck it in the last update - every step's, as it happened: where, the way to what struck it, and how
+		// fast the two came together then (speed, m/s) - a blow that the steps after it had already taken up when the
+		// update ended, as GetContacts finds it. Asked for the first time, a body is listened to from then on.
+		virtual void GetHits(IPhysicsComponent *pcomp, std::vector<Contact> &out) { out.clear(); }
 		virtual Vec3 GetLinearVelocity(IPhysicsComponent *pcomp) = 0;
 		virtual Vec3 GetAngularVelocity(IPhysicsComponent *pcomp) = 0;
 		virtual void ApplyCentralForce(IPhysicsComponent *pcomp, const Vec3 &force) = 0;

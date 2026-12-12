@@ -118,6 +118,11 @@ namespace p3d {
 		// Metres over which a particle fades where it meets what is behind it (the deferred
 		// renderer's depth): smoke on the ground without a hard line along it. 0: off.
 		f32 softness;
+		// The texture a sheet of frames, columns x rows, left to right then down (sheetFrames: how many are used, 0 all):
+		// each particle starts on a frame of its own - shapes that are not all the same - and with sheetAnimate runs on
+		// through the rest over its life (smoke that turns over as it rises). 1 x 1: the one picture
+		uint32 sheetColumns, sheetRows, sheetFrames;
+		bool sheetAnimate;
 
 		// Simulated on the GPU (a compute pass the renderer runs): hundreds of thousands, a million, for the cost of a
 		// few thousand on the CPU. What it does not do there: stop at a 2D world (collide2D keeps it on the CPU), keep its
@@ -299,6 +304,12 @@ namespace p3d {
 		uint32 liveCount;
 
 		f32 emissionAccumulator;
+
+		// (where the emitter stood at the last update, and - while this frame's particles are being let out - how far back
+
+		// along the way from there each one starts: a moving emitter's stream laid along its path, not in a clump a frame)
+
+		Vec3 lastOrigin; bool hasLastOrigin = false; f32 spawnBack = 0.f, spawnDt = 0.f;
 		f64 lastUpdateTime;
 		bool hasUpdatedOnce;
 		bool playing;

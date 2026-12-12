@@ -20,6 +20,7 @@
 #include <Pyros3D/Assets/Texture/PaintableImage.h>
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <fstream>
@@ -255,21 +256,54 @@ namespace p3d {
 						}
 				}
 				else if (fy == 0 && fx == 0) fprintf(stderr, "bake_octahedral_impostor: depth not read back - no crown occlusion\n");
+				// The normal atlas (the depth layout - GenericShaderMaterial::SetImpostorDepth): RG the normal in the object's own
+				// frame, octahedral (y the pole), B the depth across the view (0.5 the view's plane through the centre), A the
+				// crown's occlusion. Every texel of the view written: an empty one takes the nearest drawn one's normal, depth and
+				// colour (coverage still none) - the shader's depth parallax reads the depth where nothing was drawn and moves
+				// from there, so it must go on smoothly past the outline; and the colour bilinear filtering pulls in at the
+				// edge is the leaf's own, not the black - nor the next view's, as a bleed over the whole atlas left it
+				std::vector<int32> from((size_t)F * F, -1);
+				{
+					std::vector<int64> best((size_t)F * F, INT64_MAX);
+					for (size_t t = 0; t < (size_t)F * F; t++)
+						if (nrmV[t].magnitude() >= 0.5f) { from[t] = (int32)t; best[t] = 0; }
+					static const int32 kFwd[4][2] = { { -1, 0 }, { 0, -1 }, { -1, -1 }, { 1, -1 } }, kBwd[4][2] = { { 1, 0 }, { 0, 1 }, { 1, 1 }, { -1, 1 } };
+					for (int pass = 0; pass < 2; pass++)     // (two sweeps of nearest-source propagation: Texture's BleedTransparentEdges)
+						for (int32 j = 0; j < (int32)F; j++)
+							for (int32 i = 0; i < (int32)F; i++)
+							{
+								const int32 x = pass == 0 ? i : (int32)F - 1 - i, y = pass == 0 ? j : (int32)F - 1 - j;
+								const size_t t = (size_t)y * F + x;
+								if (best[t] == 0) continue;
+								for (int k = 0; k < 4; k++)
+								{
+									const int32 nx = x + (pass == 0 ? kFwd[k][0] : kBwd[k][0]), ny = y + (pass == 0 ? kFwd[k][1] : kBwd[k][1]);
+									if (nx < 0 || ny < 0 || nx >= (int32)F || ny >= (int32)F) continue;
+									const int32 s = from[(size_t)ny * F + nx];
+									if (s < 0) continue;
+									const int64 dx = (int64)(s % (int32)F) - x, dy = (int64)(s / (int32)F) - y, d2 = dx * dx + dy * dy;
+									if (d2 < best[t]) { best[t] = d2; from[t] = s; }
+								}
+							}
+				}
 				for (uint32 y = 0; y < F; y++)
 					for (uint32 x = 0; x < F; x++)
 					{
-						const size_t t = (size_t)y * F + x;
-						const Vec3 nv = nrmV[t];
-						const f32 len = nv.magnitude();
+						const size_t t0 = (size_t)y * F + x;
 						const size_t di = ((size_t)(fy * F + y) * A + (fx * F + x)) * 4;
-						if (len < 0.5f) continue;            // (nothing drawn: left clear - the loader bleeds colour into it)
+						if (from[t0] < 0) continue;          // (nothing drawn in the whole view: left clear)
+						const size_t t = (size_t)from[t0];
+						const Vec3 nv = nrmV[t];
 						// view space (x right, y up, z toward the camera) into the object's own frame
-						const Vec3 n = (r * nv.x + u * nv.y + d * nv.z) * (1.f / len);
+						const Vec3 n = (r * nv.x + u * nv.y + d * nv.z) * (1.f / nv.magnitude());
 						albedo[di] = albB[t * 3]; albedo[di + 1] = albB[t * 3 + 1]; albedo[di + 2] = albB[t * 3 + 2];
-						albedo[di + 3] = 255;
-						normals[di] = (unsigned char)((n.x * 0.5f + 0.5f) * 255.f + 0.5f);
-						normals[di + 1] = (unsigned char)((n.y * 0.5f + 0.5f) * 255.f + 0.5f);
-						normals[di + 2] = (unsigned char)((n.z * 0.5f + 0.5f) * 255.f + 0.5f);
+						albedo[di + 3] = t == t0 ? 255 : 0;
+						const f32 l1 = fabsf(n.x) + fabsf(n.y) + fabsf(n.z);
+						f32 ox = n.x / l1, oz = n.z / l1;
+						if (n.y < 0.f) { const f32 px = ox; ox = (1.f - fabsf(oz)) * (px >= 0.f ? 1.f : -1.f); oz = (1.f - fabsf(px)) * (oz >= 0.f ? 1.f : -1.f); }
+						normals[di] = (unsigned char)((ox * 0.5f + 0.5f) * 255.f + 0.5f);
+						normals[di + 1] = (unsigned char)((oz * 0.5f + 0.5f) * 255.f + 0.5f);
+						normals[di + 2] = (unsigned char)(Max(0.f, Min(1.f, haveDepth ? depV[t] : 0.5f)) * 255.f + 0.5f);     // (no depth read back: the plane - no shift)
 						// (alpha: the crown's occlusion - for an impostor's shading to darken the leaves by)
 						normals[di + 3] = (unsigned char)(Max(0.f, Min(1.f, occ[t])) * 255.f + 0.5f);
 					}
@@ -446,7 +480,7 @@ namespace p3d {
 			uint64 h = 14695981039346656037ull;
 			auto mix = [&h](const std::string &s) { for (unsigned char c : s) { h ^= c; h *= 1099511628211ull; } };
 			mix(Portable(path)); mix(ContentKey(path));
-			mix(Portable(look)); mix("oct-v5-sphere-" + std::to_string(kBankFrames) + "-" + std::to_string(kBankSize));
+			mix(Portable(look)); mix("oct-v6-depth-sphere-" + std::to_string(kBankFrames) + "-" + std::to_string(kBankSize));
 			char k[24]; snprintf(k, sizeof(k), "%016llx", (unsigned long long)h);
 			return BankCacheDir() + "/" + k;
 		}
@@ -474,6 +508,7 @@ namespace p3d {
 			if (src) { e.material->SetSpecular(src->GetSpecular()); e.material->SetRoughness(src->GetRoughness()); e.material->SetMetallic(src->GetMetallic()); }
 			else e.material->SetSpecular(Vec4(0.25f, 0.25f, 0.25f, 1.f));
 			e.material->SetImpostorFullSphere(true);     // (the bank bakes every way round: what it is given may be seen from below)
+			e.material->SetImpostorDepth(true);     // (and in the depth layout: BakeOctahedralImpostor's)
 			e.material->SetImpostor((f32)frames, radius, centre);
 			e.material->SetAlphaCutoff(0.5f);
 			e.material->SetCullFace(CullFace::DoubleSided);

@@ -386,7 +386,31 @@ namespace p3d {
 				"UpdateMipmap", &Texture::UpdateMipmap,
 				"setTextureByteAlignment", &Texture::SetTextureByteAlignment,
 				"getWidth", &Texture::GetWidth,
-				"getHeight", &Texture::GetHeight
+				"getHeight", &Texture::GetHeight,
+				// (a float texture's texels from a script - a flat list, four numbers a texel, rows from the first - a wear map, data computed in a script)
+				// (setFloats(values [, firstRow, rows]): only those rows read from the table - the rest as last given - a
+				// texture of 100k numbers of which a stamp changed a few rows, a millisecond and more read whole)
+				"setFloats", [](Texture &t, sol::table values, sol::optional<int> firstRow, sol::optional<int> rowCount) {
+					const size_t w = (size_t)t.GetWidth(0), h = (size_t)t.GetHeight(0), n = w * h * 4;
+					if (t.GetDataType() != TextureDataType::RGBA32F || n == 0) return false;
+					static std::mutex guard;
+					static std::map<const Texture*, std::vector<f32> > kept;
+					std::lock_guard<std::mutex> lock(guard);
+					std::vector<f32> &f = kept[&t];
+					size_t from = 0, to = n;
+					if (f.size() != n) f.assign(n, 0.f);
+					else if (firstRow && rowCount)
+					{
+						from = std::min(n, (size_t)std::max(0, *firstRow) * w * 4);
+						to = std::min(n, from + (size_t)std::max(0, *rowCount) * w * 4);
+					}
+					lua_State* L = values.lua_state();
+					values.push();
+					for (size_t i = from; i < to; i++) { lua_rawgeti(L, -1, (lua_Integer)i + 1); f[i] = (f32)lua_tonumber(L, -1); lua_pop(L, 1); }
+					lua_pop(L, 1);
+					t.UpdateData(f.data(), 0);
+					return true;
+				}
 				);
 		}
 
@@ -416,6 +440,9 @@ namespace p3d {
 				"setShininess", &GenericShaderMaterial::SetShininess,
 				"setMetallic", &GenericShaderMaterial::SetMetallic,
 				"setRoughness", &GenericShaderMaterial::SetRoughness,
+				"setClearcoat", &GenericShaderMaterial::SetClearcoat,
+				"setGrain", &GenericShaderMaterial::SetGrain,
+				"setWearMap", &GenericShaderMaterial::SetWearMap,
 				"setMetallicRoughnessMap", &GenericShaderMaterial::SetMetallicRoughnessMap,
 				"setSSREnabled", &GenericShaderMaterial::SetSSREnabled,
 				"setSubsurface", &GenericShaderMaterial::SetSubsurface,
@@ -428,9 +455,12 @@ namespace p3d {
 				// (the maps repeated `scale` times and moved by `offset`: setUVTransform(-1, 1, 1, 0) shows one mirrored)
 				"setUVTransform", [](GenericShaderMaterial &m, f32 sx, f32 sy, sol::optional<f32> ox, sol::optional<f32> oy) { m.SetUVTransform(Vec2(sx, sy), Vec2(ox.value_or(0.f), oy.value_or(0.f))); },
 				"setAlphaCutoff", &GenericShaderMaterial::SetAlphaCutoff,
+				"setAlphaTest", &GenericShaderMaterial::SetAlphaTest, "getAlphaTest", &GenericShaderMaterial::GetAlphaTest,
 				// (an octahedral impostor's numbers - ShaderUsage.Impostor: the grid's side, the baked thing's radius, its centre's height)
 				"setImpostor", &GenericShaderMaterial::SetImpostor,
 				"setImpostorFullSphere", &GenericShaderMaterial::SetImpostorFullSphere,
+				"setImpostorDepth", &GenericShaderMaterial::SetImpostorDepth,
+				"setShadowOnly", &GenericShaderMaterial::SetShadowOnly,
 				"getAlphaCutoff", &GenericShaderMaterial::GetAlphaCutoff,
 				"setLightThrough", &GenericShaderMaterial::SetLightThrough,
 				"setWind", sol::overload(
@@ -527,6 +557,8 @@ namespace p3d {
 			"getWidth", &SceneView::GetWidth,
 			"getHeight", &SceneView::GetHeight,
 			"resize", &SceneView::Resize,
+			// (its picture mipmapped - filtered down after each render - for a view seen smaller than it is drawn: a dash screen)
+			"setMipmaps", &SceneView::SetMipmaps,
 			"render", [](SceneView &v, const Projection &projection, GameObject* camera, SceneGraph* scene) { v.Render(scene, camera, projection); },
 			"setBackground", [](SceneView &v, const Vec4 &c) { v.SetBackground(SrgbToLinear(Vec3(c.x, c.y, c.z))); },
 			"setGlobalLight", [](SceneView &v, const Vec4 &c) { v.SetFollow(nullptr); v.Renderer().SetAmbient(Vec3(c.x, c.y, c.z)); },
@@ -534,6 +566,17 @@ namespace p3d {
 			"setHaze", [](SceneView &v, float density) { v.SetFollow(nullptr); v.Renderer().SetHaze(density); },
 			"setClouds", [](SceneView &v, float cover) { v.SetFollow(nullptr); v.Renderer().SetClouds(cover); },
 			"setReflections", [](SceneView &v, bool on) { v.SetFollow(nullptr); v.Renderer().SetReflections(on); },
+			// (what the last frame cost the GPU, pass by pass - the heaviest twelve, "GPU 14.2 ms, draws 3300 | Surfaces=6.1 ..." :
+			// for a game's own performance report from the machine it is slow on)
+			"gpuStats", [](SceneView &v) {
+				const gfx::FrameStats &s = v.Renderer().Stats();
+				std::vector<gfx::FrameStats::Pass> ps = s.passes;
+				std::sort(ps.begin(), ps.end(), [](const gfx::FrameStats::Pass &a, const gfx::FrameStats::Pass &b) { return a.gpuMs > b.gpuMs; });
+				char b[160]; snprintf(b, sizeof(b), "GPU %.2f ms (span %.2f), CPU %.2f, draws %u |", s.gpuMs, s.gpuSpanMs, v.Renderer().CpuMilliseconds(), s.draws);
+				std::string out = b;
+				for (size_t i = 0; i < ps.size() && i < 12; i++) { snprintf(b, sizeof(b), " %s=%.2f", ps[i].name.c_str(), ps[i].gpuMs); out += b; }
+				return out;
+			},
 			"setAutoExposure", [](SceneView &v, bool on, sol::optional<f32> ev) { v.SetFollow(nullptr); v.Renderer().SetAutoExposure(on, ev.value_or(0.f)); },
 			"setTemporalAA", [](SceneView &v, bool on) { v.Renderer().SetTemporalAA(on); },
 			// (renderer:prepareMeshes(scene, ms): the scene's two-sided meshes worked out ahead, for every view - how many are left)
@@ -608,6 +651,34 @@ namespace p3d {
 					[](LUA_RenderingComponent &c, const f32 ratio) { return c.AddSimplifiedLOD(ratio); },
 					[](LUA_RenderingComponent &c, const f32 ratio, const f32 reach) { return c.AddSimplifiedLOD(ratio, reach); }),
 				"setShadowDetail", [](LUA_RenderingComponent &c, const f32 ratio) { return c.SetShadowDetail(ratio); },
+				// (its shape pushed about a point in its meshes' own space: deform(centre, radius, push [, jitter]); undeform())
+				// (bones that bend a model made without a skeleton: setDeformBones({x, y, z, ...}, radius) once, then a blow at a
+				// time - pushDeformBones - or every bone as given:
+				// setDeformBoneMoves({moveX, moveY, moveZ, turnX, turnY, turnZ, ...}) - six a bone; clearDeformBoneMoves())
+				"setDeformBones", [](LUA_RenderingComponent &c, sol::table values, const f32 radius) {
+					std::vector<Vec3> p(values.size() / 3);
+					for (size_t i = 0; i < p.size(); i++) p[i] = Vec3(values.get<f32>(i * 3 + 1), values.get<f32>(i * 3 + 2), values.get<f32>(i * 3 + 3));
+					c.SetDeformBones(p, radius);
+				},
+				"setDeformBoneMoves", [](LUA_RenderingComponent &c, sol::table values) {
+					const size_t n = values.size() / 6;
+					std::vector<Vec3> move(n), turn(n);
+					lua_State* L = values.lua_state();
+					values.push();
+					f32 v[6];
+					for (size_t i = 0; i < n; i++)
+					{
+						for (int a = 0; a < 6; a++) { lua_rawgeti(L, -1, (lua_Integer)(i * 6 + a + 1)); v[a] = (f32)lua_tonumber(L, -1); lua_pop(L, 1); }
+						move[i] = Vec3(v[0], v[1], v[2]); turn[i] = Vec3(v[3], v[4], v[5]);
+					}
+					lua_pop(L, 1);
+					c.SetDeformBoneMoves(move, turn);
+				},
+				"clearDeformBoneMoves", [](LUA_RenderingComponent &c) { c.ClearDeformBoneMoves(); },
+				// (a blow on them: pushDeformBones(centre, direction, depth, radius, reach, buckle, crumple) - how many moved)
+				"pushDeformBones", [](LUA_RenderingComponent &c, const Vec3 &centre, const Vec3 &dir, const f32 depth, const f32 radius, const f32 reach, const f32 buckle, const f32 crumple) { return c.PushDeformBones(centre, dir, depth, radius, reach, buckle, crumple); },
+				// (where a point of its own space is now, its bones moved - a lamp's, a flame's on a bent body)
+				"deformPoint", [](LUA_RenderingComponent &c, const Vec3 &p) { return c.DeformPoint(p); },
 				// setShadowRenderable(mesh): what its shadow is cast from - a simpler copy, drawn into the
 				// shadow maps in place of the model itself (RenderingComponent::SetShadowRenderable)
 				"setShadowRenderable", [](LUA_RenderingComponent &c, sol::object renderable) { c.SetShadowRenderable(LuaObjectToRenderable(renderable)); },

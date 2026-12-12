@@ -174,6 +174,14 @@ namespace p3d {
             echo(std::string("ERROR: SDL_CreateWindow failed: ") + SDL_GetError());
             return;
         }
+        // (in front and with the keyboard as it opens: a game started from a launcher came up behind it, or with no window
+        // holding the keys once the launcher closed - "it does not have focus": the first press went nowhere. Windows
+        // lets a new process take the foreground only if it asks; SDL's own way of asking, and its harder one)
+#ifdef SDL_HINT_FORCE_RAISEWINDOW
+        SDL_SetHint(SDL_HINT_FORCE_RAISEWINDOW, "1");
+#endif
+        SDL_RaiseWindow(rview);
+        SDL_SetWindowInputFocus(rview);
 #if defined(__APPLE__)
         metalView = SDL_Metal_CreateView(rview);
 #endif
@@ -216,6 +224,12 @@ namespace p3d {
 
     void SDL2Context::GetEvents()
     {
+        // (and once more a little later: the launcher closes after the game's window has opened, and Windows then hands
+        // the keyboard to whatever was under it)
+        {
+            static int frames = 0;
+            if (frames < 91 && rview != NULL) { frames++; if (frames == 30 || frames == 90) { if (!(SDL_GetWindowFlags(rview) & SDL_WINDOW_INPUT_FOCUS)) { SDL_RaiseWindow(rview); SDL_SetWindowInputFocus(rview); } } }
+        }
         // (pads: opened here, the first time, rather than with the window - its own SDL subsystem)
         PyrosGamepad::Init();
         PyrosJoystick::Init();

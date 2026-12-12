@@ -445,12 +445,18 @@ namespace p3d {
 		const uint32_t kBeamsCompositeFrag[] = {
 #include "shaders/beamscomposite.frag.inc"
 		};
+		const uint32_t kDepthCopyFrag[] = {
+#include "shaders/depthcopy.frag.inc"
+		};
 #if defined(PYROS_RENDERER_WGSL)
 		const char* const kBeamsFragWgsl =
 #include "shaders/beams.frag.wgsl.inc"
 			;
 		const char* const kBeamsCompositeFragWgsl =
 #include "shaders/beamscomposite.frag.wgsl.inc"
+			;
+		const char* const kDepthCopyFragWgsl =
+#include "shaders/depthcopy.frag.wgsl.inc"
 			;
 #endif
 		const uint32_t kSurfaceVertImpostor[] = {
@@ -627,6 +633,14 @@ namespace p3d {
 #include "shaders/probefilter.frag.wgsl.inc"
 			;
 #endif
+		const uint32_t kViewMipFrag[] = {
+#include "shaders/viewmip.frag.inc"
+		};
+#if defined(PYROS_RENDERER_WGSL)
+		const char* const kViewMipFragWgsl =
+#include "shaders/viewmip.frag.wgsl.inc"
+			;
+#endif
 		const uint32_t kBloomDownFrag[] = {
 #include "shaders/bloomdown.frag.inc"
 		};
@@ -671,6 +685,10 @@ namespace p3d {
 		const uint32 kFramesInFlight = 3;
 		const uint32 kCloudShadowSize = 1024;     // (the clouds' shadow map, texels a side)
 		const uint32 kFrameDataSlot = 1024;       // (a uniform buffer's dynamic offset: 256-byte aligned everywhere)
+		// (a slot for each Render, not each frame in flight: a renderer drawn many times inside one host frame - an impostor
+		// bake's 192 views, the bank's 12 - wrote its camera into the same three slots, a memcpy into shared memory the GPU
+		// read only at the frame's submit: every view of an oak's atlas the last one's. 1024 of them, a megabyte a renderer)
+		const uint32 kFrameDataSlots = 1024;
 		const gfx::Format kHdrFormat = gfx::Format::RGBA16F, kDepthFormat = gfx::Format::D32F;
 		// (MSAA: geometric edges in the scene pass itself - none by default, the temporal AA has the edges; PYROS_MSAA=2|4
 		// for it. Four samples under the TAA were 27 ms of the Scene pass's on an M3 against 17 without - at 4K most of
@@ -771,7 +789,8 @@ namespace p3d {
 			f32 cosInner[4];
 		};
 		const uint32 kMaxLights = 1024;
-		const uint32 kMaxBones = 8192;          // (a frame's skinned draws' bones, at most)
+		const uint32 kMaxBones = 40960;         // (a frame's skinned draws' bones, at most: a grid of cars bent in crashes - a
+		                                        // palette of some 2000 each - with the people and the drivers' bodies; 2.6 MB a frame)
 		const uint32 kLightDataSlot = (16 + kMaxLights * sizeof(LightData) + 255) / 256 * 256;     // (rounded up to 256: a dynamic offset)
 		static_assert(kLightDataSlot % 256 == 0, "a light slot must be 256-byte aligned");
 
@@ -950,7 +969,7 @@ namespace p3d {
 		CreateShaders();
 		if (const char* rs = getenv("PYROS_RENDER_SCALE")) SetRenderScale((f32)atof(rs));     // (to try one without the settings)
 
-		gfx::BufferDesc fd; fd.size = kFrameDataSlot * kFramesInFlight; fd.usage = gfx::BufUniform; fd.memory = gfx::Memory::Upload; fd.debugName = "Renderer.FrameData";
+		gfx::BufferDesc fd; fd.size = kFrameDataSlot * kFrameDataSlots; fd.usage = gfx::BufUniform; fd.memory = gfx::Memory::Upload; fd.debugName = "Renderer.FrameData";
 		frameData = device->CreateBuffer(fd);
 
 		gfx::BufferDesc ld; ld.size = (uint64)kLightDataSlot * kFramesInFlight; ld.usage = gfx::BufStorage; ld.memory = gfx::Memory::Upload; ld.debugName = "Renderer.Lights";
@@ -990,6 +1009,22 @@ namespace p3d {
 		sp.colorCount = 0; sp.depthFormat = kShadowFormat;
 		sp.debugName = "Renderer.SunShadow";
 		shadowPipeline = device->CreatePipeline(sp);
+		{
+			// (a cascade's or a tile's square of the atlas cleared before it is drawn again: one triangle at the far depth)
+			gfx::GraphicsPipelineDesc cp;
+			cp.vertex = fullscreenVS; cp.fragment = depthOnlyFS; cp.cull = gfx::Cull::None;
+			cp.material = sp.material; cp.drawDataBytes = sp.drawDataBytes;     // (as the casters' pipeline: its group and a draw's data bound the same way)
+			cp.depthTest = cp.depthWrite = true; cp.depthCompare = gfx::Compare::Always;
+			cp.colorCount = 0; cp.depthFormat = kShadowFormat; cp.debugName = "Renderer.ShadowClear";
+			shadowClearPipeline = device->CreatePipeline(cp);
+			// (and another renderer's tiles copied in: SetShadowLender)
+			gfx::GraphicsPipelineDesc cc;
+			cc.vertex = fullscreenVS; cc.fragment = depthCopyFS; cc.cull = gfx::Cull::None;
+			cc.material = { { 0, gfx::BindingKind::Uniform, true, false, false, true }, { 1, gfx::BindingKind::Texture2D, false, true }, { 2, gfx::BindingKind::Sampler, false, true } };
+			cc.depthTest = cc.depthWrite = true; cc.depthCompare = gfx::Compare::Always;
+			cc.colorCount = 0; cc.depthFormat = kShadowFormat; cc.debugName = "Renderer.ShadowCopy";
+			shadowCopyPipeline = device->CreatePipeline(cc);
+		}
 		{
 			// (skinned casters: their bones' stream too, at vertex binding 2)
 			gfx::GraphicsPipelineDesc ss = sp;
@@ -1065,6 +1100,8 @@ namespace p3d {
 	SceneRenderer::~SceneRenderer()
 	{
 		SetRenderThread(false);     // (its last frame finished, its thread gone)
+		// (the views that drew with this one's meshes and textures: on their own from here)
+		for (SceneRenderer* r : std::vector<SceneRenderer*>(Live())) if (r != this && r->shareFrom == this) { r->ForgetScene(); r->shareFrom = nullptr; }
 		{ std::vector<SceneRenderer*> &live = LiveRenderers(); live.erase(std::remove(live.begin(), live.end(), this), live.end()); }
 		probeRenderer.reset();
 		for (gfx::Texture t : { giIrradiance, giVisibility, giProbes, giRadiance }) if (t) device->Destroy(t);
@@ -1077,6 +1114,7 @@ namespace p3d {
 			if (i->second.colors) device->Destroy(i->second.colors);
 			if (i->second.skin) device->Destroy(i->second.skin);
 			if (i->second.sided) device->Destroy(i->second.sided);
+			if (i->second.chunked) device->Destroy(i->second.chunked);
 		}
 		for (std::map<std::array<uint32_t, 5>, gfx::BindGroup>::iterator i = surfaceGroups.begin(); i != surfaceGroups.end(); ++i) device->Destroy(i->second);
 		for (std::map<std::pair<Texture*, bool>, TextureGpu>::iterator i = textures.begin(); i != textures.end(); ++i) { if (i->second.texture) device->Destroy(i->second.texture); if (i->second.placeholder) device->Destroy(i->second.placeholder); }
@@ -1187,6 +1225,7 @@ namespace p3d {
 		s.spirv = kSmokeFrag; s.spirvWords = sizeof(kSmokeFrag) / 4; PYROS_WGSL(s, kSmokeFrag); s.debugName = "smoke.frag"; smokeFS = device->CreateShader(s);
 		s.spirv = kFxaaFrag; s.spirvWords = sizeof(kFxaaFrag) / 4; PYROS_WGSL(s, kFxaaFrag); s.debugName = "fxaa.frag"; fxaaFS = device->CreateShader(s);
 		s.spirv = kPresentFrag; s.spirvWords = sizeof(kPresentFrag) / 4; PYROS_WGSL(s, kPresentFrag); s.debugName = "present.frag"; presentFS = device->CreateShader(s);
+		s.spirv = kDepthCopyFrag; s.spirvWords = sizeof(kDepthCopyFrag) / 4; PYROS_WGSL(s, kDepthCopyFrag); s.debugName = "depthcopy.frag"; depthCopyFS = device->CreateShader(s);
 		s.spirv = kSurfaceFragImpostor; s.spirvWords = sizeof(kSurfaceFragImpostor) / 4; PYROS_WGSL(s, kSurfaceFragImpostor); s.debugName = "surface.frag (impostor)"; surfaceImpostorFS = device->CreateShader(s);
 		s.spirv = kBeamsFrag; s.spirvWords = sizeof(kBeamsFrag) / 4; PYROS_WGSL(s, kBeamsFrag); s.debugName = "beams.frag"; beamsFS = device->CreateShader(s);
 		s.spirv = kBeamsCompositeFrag; s.spirvWords = sizeof(kBeamsCompositeFrag) / 4; PYROS_WGSL(s, kBeamsCompositeFrag); s.debugName = "beamscomposite.frag"; beamsCompositeFS = device->CreateShader(s);
@@ -1240,6 +1279,7 @@ namespace p3d {
 		s.spirv = kSkyShSumFrag; s.spirvWords = sizeof(kSkyShSumFrag) / 4; PYROS_WGSL(s, kSkyShSumFrag); s.debugName = "skyshsum.frag";
 		skyShSumFS = device->CreateShader(s);
 		s.spirv = kBloomDownFrag; s.spirvWords = sizeof(kBloomDownFrag) / 4; PYROS_WGSL(s, kBloomDownFrag); s.debugName = "bloomdown.frag"; bloomDownFS = device->CreateShader(s);
+		s.spirv = kViewMipFrag; s.spirvWords = sizeof(kViewMipFrag) / 4; PYROS_WGSL(s, kViewMipFrag); s.debugName = "viewmip.frag"; viewMipFS = device->CreateShader(s);
 		s.spirv = kProbeFilterFrag; s.spirvWords = sizeof(kProbeFilterFrag) / 4; PYROS_WGSL(s, kProbeFilterFrag); s.debugName = "probefilter.frag"; probeFilterFS = device->CreateShader(s);
 		s.spirv = kBloomUpFrag; s.spirvWords = sizeof(kBloomUpFrag) / 4; PYROS_WGSL(s, kBloomUpFrag); s.debugName = "bloomup.frag"; bloomUpFS = device->CreateShader(s);
 		s.spirv = kLuminanceFrag; s.spirvWords = sizeof(kLuminanceFrag) / 4; PYROS_WGSL(s, kLuminanceFrag); s.debugName = "luminance.frag"; luminanceFS = device->CreateShader(s);
@@ -1259,13 +1299,36 @@ namespace p3d {
 	}
 
 	namespace { std::unordered_map<const Texture*, gfx::Texture>& ViewTextures() { static std::unordered_map<const Texture*, gfx::Texture> all; return all; } }
+	// (bumped whenever a SceneView's picture is another texture - remade at a new size, its mips shown: the groups made
+	// with the old one made again. A mesh's group was made once, and a dash screen showed the first picture for good)
+	namespace { std::atomic<uint32> g_viewTexGen(1); }
 
 	void SceneRenderer::SetViewTexture(const Texture* texture, const gfx::Texture picture)
 	{
 		if (picture) ViewTextures()[texture] = picture; else ViewTextures().erase(texture);
+		g_viewTexGen++;
+	}
+
+	void SceneRenderer::SetShareFrom(SceneRenderer* owner)
+	{
+		if (owner && owner->shareFrom) owner = owner->shareFrom;
+		if (owner == this || (owner && owner->device != device)) owner = nullptr;
+		static const bool off = getenv("PYROS_SHARE_OFF") != nullptr;
+		if (off) owner = nullptr;
+		if (owner == shareFrom) return;
+		ForgetScene();     // (what it had made, or had of the other's: by their addresses, gone)
+		shareFrom = owner;
 	}
 
 	void SceneRenderer::ForgetTexture(const gfx::Texture t)
+	{
+		// (the views that draw with this one's textures: their groups that hold it too)
+		for (SceneRenderer* r : Live()) if (r != this && r->shareFrom == this) r->DropGroupsOf(t);
+		DropGroupsOf(t);
+		device->Destroy(t);
+	}
+
+	void SceneRenderer::DropGroupsOf(const gfx::Texture t)
 	{
 		for (std::map<uint32_t, gfx::BindGroup>* m : { &uiGroups, &particleGroups, &shadowAlphaGroups, &depthAlphaGroups })
 		{
@@ -1279,7 +1342,6 @@ namespace p3d {
 			for (std::map<CustomShaderMaterial*, CustomGroup>::iterator i = m->begin(); i != m->end(); ++i)
 				if (std::find(i->second.textures.begin(), i->second.textures.end(), t.id) != i->second.textures.end()) i->second.textures.clear();     // (remade at its next use)
 		textureEpoch++;
-		device->Destroy(t);
 	}
 
 	static std::atomic<uint32> g_textureMipSkip(0);
@@ -1302,6 +1364,14 @@ namespace p3d {
 		{
 			std::unordered_map<const Texture*, gfx::Texture>::const_iterator v = ViewTextures().find(source);
 			if (v != ViewTextures().end()) return v->second == drawingInto ? fallback : v->second;
+		}
+		// (the textures of the view it is drawn beside: SetShareFrom)
+		if (shareFrom)
+		{
+			shareFrom->textureDeferred = false;
+			const gfx::Texture shared = shareFrom->TextureFor(source, srgb, fallback.id == white.id ? shareFrom->white : fallback, deferrable);
+			if (shareFrom->textureDeferred) textureDeferred = true;
+			return shared;
 		}
 		// (by the asset's address and the revision of its pixels - until assets have handles of their own)
 		TextureGpu &g = textures[std::make_pair(source, srgb)];
@@ -1628,7 +1698,7 @@ namespace p3d {
 		PYROS_PROFILE_SCOPE("R.WriteLights");
 		// The lights that cast shadows, nearest the camera first, given tiles while there are tiles: a spot one, a point
 		// light six
-		localTiles.clear();
+		localTiles.clear(); localTilesUsed = 0;
 		rainTile = -1;
 		// (a sun with a focus shadow takes the lower half of the local tiles' square)
 		localCap = kLocalTiles;
@@ -1641,7 +1711,25 @@ namespace p3d {
 					break;
 				}
 		std::map<IComponent*, int> firstTile;
-		if (scene)
+		// (another renderer's tiles, where it has drawn them for this scene: SetShadowLender. Not where a second
+		// directional light casts - its tile goes by the eye's own look)
+		borrowing = false;
+		{
+			static const bool lendOff = getenv("PYROS_SHADOW_LEND_OFF") != nullptr;
+			SceneRenderer* from = shadowLender;
+			if (!lendOff && scene && from && from != this && from->device == device && !from->borrowing && from->shadowAtlasDrawn && from->shadowAtlas && from->lastLightsScene == scene && from->localCap == localCap)
+			{
+				uint32 directional = 0;
+				for (IComponent* c : scene->GetLights()) if (c && c->GetComponentType() == ComponentType::DirectionalLight && (directional++ > 0) && static_cast<DirectionalLight*>(c)->IsCastingShadows()) { from = nullptr; break; }
+				if (from)
+				{
+					borrowing = true;
+					localTiles = from->localTiles; firstTile = from->lastFirstTile; rainTile = from->rainTile;
+					for (const LocalTile &t : localTiles) if (t.used) localTilesUsed++;
+				}
+			}
+		}
+		if (scene && !borrowing)
 		{
 			const Vec3 eye = view.cameraWorld.GetTranslation();
 			std::vector<std::pair<f32, IComponent*> > wanted;
@@ -1656,17 +1744,70 @@ namespace p3d {
 				wanted.push_back(std::make_pair(std::max(0.f, (c->GetOwner()->GetDrawWorld().GetTranslation() - eye).magnitude() - radius), c));
 			}
 			std::sort(wanted.begin(), wanted.end(), [](const std::pair<f32, IComponent*> &a, const std::pair<f32, IComponent*> &b) { return a.first < b.first; });
-			for (const std::pair<f32, IComponent*> &w : wanted)
+			// (while it rains, the last tile kept for the rain's map - what has a roof over it, below: with every car's lamps
+			// at night the lights took the whole atlas, the map was left out, and everything counted as out in the rain -
+			// a cockpit's dash soaked and glossy, speckled with the lamps' glints. "This still happens on dash and some
+			// parts of some cars")
+			const uint32 lightCap = (RenderGlobals::Rain() > 0.f && localCap > 0) ? localCap - 1 : localCap;
+			// The lights given tiles this frame - the nearest, while there are tiles - and each one's place in the atlas: the
+			// place it had last frame, so its map can stay as it was drawn (RecordSunShadow)
+			std::vector<IComponent*> given;
 			{
-				IComponent* c = w.second;
+				uint32 count = 0;
+				for (const std::pair<f32, IComponent*> &w : wanted)
+				{
+					const uint32 faces = w.second->GetComponentType() == ComponentType::PointLight ? 6 : 1;
+					if (count + faces > lightCap) continue;
+					if (w.first > localShadowReach || count + faces > localShadowMost) continue;     // (SetLocalShadowLimit)
+					count += faces; given.push_back(w.second);
+				}
+			}
+			std::map<IComponent*, int> placeOf;
+			for (int attempt = 0; attempt < 2; attempt++)
+			{
+				placeOf.clear();
+				for (uint32 k = 0; k < kLocalTiles; k++)
+					if (localOwner[k] && (attempt == 1 || k >= localCap || std::find(given.begin(), given.end(), localOwner[k]) == given.end())) localOwner[k] = nullptr;
+				// (a light whose tiles reach past the cap - the focus shadow came on - gives all of them up)
+				for (uint32 k = 0; k < kLocalTiles; k++)
+					if (localOwner[k] && !placeOf.count(localOwner[k]))
+					{
+						const uint32 faces = localOwner[k]->GetComponentType() == ComponentType::PointLight ? 6 : 1;
+						bool whole = k + faces <= localCap;
+						for (uint32 f = 0; whole && f < faces; f++) whole = localOwner[k + f] == localOwner[k];
+						if (whole) placeOf[localOwner[k]] = (int)k;
+						else { IComponent* gone = localOwner[k]; for (uint32 j = 0; j < kLocalTiles; j++) if (localOwner[j] == gone) localOwner[j] = nullptr; }
+					}
+				bool fits = true;
+				for (IComponent* c : given)
+				{
+					if (placeOf.count(c)) continue;
+					const uint32 faces = c->GetComponentType() == ComponentType::PointLight ? 6 : 1;
+					int at = -1;
+					for (uint32 k = 0; k + faces <= localCap && at < 0; k++)
+					{
+						bool free = true;
+						for (uint32 f = 0; free && f < faces; f++) free = localOwner[k + f] == nullptr;
+						if (free) at = (int)k;
+					}
+					if (at < 0) { fits = false; break; }      // (the free tiles are there but not side by side: every light placed afresh)
+					for (uint32 f = 0; f < faces; f++) localOwner[at + f] = c;
+					placeOf[c] = at;
+				}
+				if (fits) break;
+			}
+			localTiles.resize(kLocalTiles);
+			for (IComponent* c : given)
+			{
+				const std::map<IComponent*, int>::const_iterator place = placeOf.find(c);
+				if (place == placeOf.end()) continue;
 				const bool point = c->GetComponentType() == ComponentType::PointLight;
 				const uint32 faces = point ? 6 : 1;
-				if (localTiles.size() + faces > localCap) continue;
 				const Matrix &world = c->GetOwner()->GetDrawWorld();
 				const Vec3 p = world.GetTranslation();
 				const f32 radius = point ? static_cast<PointLight*>(c)->GetLightRadius() : static_cast<SpotLight*>(c)->GetLightRadius();
 				const f32 nearZ = std::max(0.05f, radius * 0.002f);
-				firstTile[c] = (int)localTiles.size();
+				firstTile[c] = place->second;
 				for (uint32 f = 0; f < faces; f++)
 				{
 					LocalTile t;
@@ -1699,10 +1840,12 @@ namespace p3d {
 					pr.m[0] = 1.f / t.tanHalf; pr.m[5] = 1.f / t.tanHalf;
 					pr.m[10] = n / (fz - n); pr.m[14] = n * fz / (fz - n);
 					pr.m[11] = -1.f;
-					t.view = v; t.viewProjection = pr * v; t.position = p; t.nearZ = n; t.farZ = fz;
-					localTiles.push_back(t);
+					t.view = v; t.viewProjection = pr * v; t.position = p; t.nearZ = n; t.farZ = fz; t.used = true;
+					localTiles[place->second + f] = t;
 				}
 			}
+			// (a tile no light holds, for the maps made afresh each frame below: -1 none)
+			const auto freeTile = [&]() -> int { for (uint32 k = 0; k < localCap; k++) if (!localOwner[k] && !localTiles[k].used) return (int)k; return -1; };
 			// Every directional light after the first (the sun, with its cascades): a light of its own in the list, and where it
 			// casts shadows a tile of its own - orthographic along it, round the eye (a second sun's shadows, a rim light's)
 			{
@@ -1712,7 +1855,8 @@ namespace p3d {
 					if (!c || c->GetComponentType() != ComponentType::DirectionalLight) continue;
 					if (first) { first = false; continue; }
 					DirectionalLight* dl = static_cast<DirectionalLight*>(c);
-					if (!dl->IsCastingShadows() || localTiles.size() >= localCap) continue;
+					const int freeAt = dl->IsCastingShadows() ? freeTile() : -1;
+					if (freeAt < 0) continue;
 					Vec3 toLight;
 					dl->GetLightRadianceNow(&toLight);
 					const Vec3 forward = (toLight * -1.f).normalize();
@@ -1738,14 +1882,14 @@ namespace p3d {
 					Matrix pr;
 					for (int k = 0; k < 16; k++) pr.m[k] = 0.f;
 					pr.m[0] = 1.f / half; pr.m[5] = 1.f / half; pr.m[10] = 1.f / depth; pr.m[14] = 1.f; pr.m[15] = 1.f;
-					t.view = v; t.viewProjection = pr * v; t.position = p; t.nearZ = 0.f; t.farZ = depth;
-					firstTile[c] = (int)localTiles.size();
-					localTiles.push_back(t);
+					t.view = v; t.viewProjection = pr * v; t.position = p; t.nearZ = 0.f; t.farZ = depth; t.used = true;
+					firstTile[c] = freeAt;
+					localTiles[freeAt] = t;
 				}
 			}
 			// While it rains: one more tile, looking straight down round the eye (orthographic, 120 m a side, its centre
 			// snapped to its texels so it does not crawl) - what has a roof over it stays dry (RainExposure, shadows.glsl)
-			if (RenderGlobals::Rain() > 0.f && localTiles.size() < localCap)
+			if (RenderGlobals::Rain() > 0.f && freeTile() >= 0)
 			{
 				const f32 half = 60.f, texel = 2.f * half / kLocalTile, top = 150.f, depth = 400.f;
 				const Vec3 p(std::floor(eye.x / texel) * texel, eye.y + top, std::floor(eye.z / texel) * texel);
@@ -1760,9 +1904,26 @@ namespace p3d {
 				Matrix pr;
 				for (int k = 0; k < 16; k++) pr.m[k] = 0.f;
 				pr.m[0] = 1.f / half; pr.m[5] = 1.f / half; pr.m[10] = 1.f / depth; pr.m[14] = 1.f; pr.m[15] = 1.f;
-				t.view = v; t.viewProjection = pr * v; t.position = p; t.nearZ = 0.f; t.farZ = depth;
-				rainTile = (int)localTiles.size();
-				localTiles.push_back(t);
+				t.view = v; t.viewProjection = pr * v; t.position = p; t.nearZ = 0.f; t.farZ = depth; t.used = true;
+				rainTile = freeTile();
+				localTiles[rainTile] = t;
+			}
+			localTilesUsed = 0;
+			for (const LocalTile &t : localTiles) if (t.used) localTilesUsed++;
+			lastFirstTile = firstTile; lastLightsScene = scene;
+			// (PYROS_TILE_LOG: once a second, how the atlas's local tiles went - the lights asked, given, the rain's map)
+			static const bool tileLog = getenv("PYROS_TILE_LOG") != nullptr;
+			if (tileLog)
+			{
+				static double lastLog = 0.0;
+				const double nowS = (double)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / 1000.0;
+				if (nowS - lastLog > 1.0)
+				{
+					lastLog = nowS;
+					uint32 askedFaces = 0;
+					for (const std::pair<f32, IComponent*> &w : wanted) askedFaces += w.second->GetComponentType() == ComponentType::PointLight ? 6 : 1;
+					echo("INFO: Renderer - local tiles: lights asked " + std::to_string(askedFaces) + ", tiles " + std::to_string(localTilesUsed) + " of " + std::to_string(localCap) + ", rain map " + std::to_string(rainTile));
+				}
 			}
 		}
 
@@ -2401,6 +2562,7 @@ namespace p3d {
 		sd.atlas[0] = 1.f / kShadowAtlasW; sd.atlas[1] = 1.f / kShadowAtlasH; sd.atlas[2] = (f32)kLocalTile / kShadowAtlasW; sd.atlas[3] = (f32)kLocalTile / kShadowAtlasH;
 		for (uint32 t = 0; t < localTiles.size(); t++)
 		{
+			if (!localTiles[t].used) continue;
 			sd.localRect[t][0] = (f32)(kShadowAtlasW / 2 + (t % kLocalTilesAcross) * kLocalTile) / kShadowAtlasW;
 			sd.localRect[t][1] = (f32)((t / kLocalTilesAcross) * kLocalTile) / kShadowAtlasH;
 			sd.localRect[t][2] = localTiles[t].tanHalf;
@@ -2534,9 +2696,20 @@ namespace p3d {
 		gfx::PassDesc pass;
 		pass.colorCount = 0;
 		pass.depth.texture = shadowAtlas; pass.depth.clear = 0.f; pass.depth.store = gfx::StoreOp::Store;
+		// (kept from frame to frame: each cascade and tile cleared as it is drawn again, the local tiles whose light and
+		// casters are as they were left alone - a circuit's floodlights, a standing car's lamps. Until the clearing
+		// pipeline is ready, the whole atlas cleared and drawn as before)
+		static const bool keepOff = getenv("PYROS_SHADOW_KEEP_OFF") != nullptr, keepLog = getenv("PYROS_TILE_LOG") != nullptr;
+		const bool keeping = !keepOff && shadowAtlasDrawn && device->PipelineReady(shadowClearPipeline);     // (its first pass clears all of it: nothing to keep)
+		shadowAtlasDrawn = true;
+		if (keeping) pass.depth.load = gfx::Load::Keep;
+		else for (KeptTile &k : localKept) k.drawn = false;
+		static const bool boxOff = getenv("PYROS_SHADOW_BOX_OFF") != nullptr;
+		uint32 tilesKept = 0, tilesDrawn = 0; uint32 why[9] = {};     // (PYROS_TILE_LOG: why the drawn ones were - bones, wind, culled, fading, self-moved, its turn, new, casters, matrix)
+		uint64 drawnTris[3] = {};     // (and the triangles drawn: into the tiles in pieces, into the tiles whole, into the cascades)
 		pass.width = kShadowAtlasW; pass.height = kShadowAtlasH; pass.debugName = "Shadows";
 		cl->BeginPass(pass);
-		if ((sunShadowOn || !localTiles.empty()) && device->PipelineReady(shadowPipeline))
+		if ((sunShadowOn || localTilesUsed) && device->PipelineReady(shadowPipeline))
 		{
 			if (!shadowGroup)
 			{
@@ -2557,6 +2730,7 @@ namespace p3d {
 				const bool focus = c == focusPass;
 				const bool local = c >= kCascades && !focus;
 				const uint32 t = c - kCascades;
+				if (local && (borrowing || !localTiles[t].used)) continue;
 				if (focus)
 				{
 					const uint32 x = kShadowAtlasW / 2, y = kShadowAtlasH - kFocusSize;
@@ -2600,6 +2774,27 @@ namespace p3d {
 						if (depth + r < lt.nearZ || depth - r > lt.farZ) continue;
 						if (lt.ortho) { if (std::fabs(vc.x) - r > lt.halfSize || std::fabs(vc.y) - r > lt.halfSize) continue; }
 						else if (std::fabs(vc.x) - slant > depth * lt.tanHalf || std::fabs(vc.y) - slant > depth * lt.tanHalf) continue;
+						// (and its box against the same sides, where its sphere passed: a part's sphere holds far more than the part -
+						// a car's cabin, wheels and wing all stood "in" the light of its own headlamps, the lamp being inside each
+						// one's sphere, and the whole car was drawn into both lamps' tiles to be clipped away: two thirds of every
+						// triangle the local shadows drew at night. Only what stands still in its own space - bones, the wind, an
+						// instanced set and a surface that moves its vertices reach past their mesh's box)
+						if (!boxOff && it.gpu && it.gpu->boxed && !it.skinned && !it.instances && !it.movesItself && it.wind[0] <= 0.f)
+						{
+							const Matrix toLight = lt.view * it.model;
+							const Vec3 &bc = it.gpu->center, &bh = it.gpu->half;
+							uint32 out = 0x3f;      // (the sides every corner so far is outside of: near, far, left, right, below, above)
+							for (uint32 k = 0; k < 8 && out; k++)
+							{
+								const Vec4 q = toLight * Vec4(bc.x + ((k & 1) ? bh.x : -bh.x), bc.y + ((k & 2) ? bh.y : -bh.y), bc.z + ((k & 4) ? bh.z : -bh.z), 1.f);
+								const f32 d = -q.z, w = lt.ortho ? lt.halfSize : d * lt.tanHalf;
+								uint32 o = 0;
+								if (d < lt.nearZ) o |= 1; if (d > lt.farZ) o |= 2;
+								if (q.x < -w) o |= 4; if (q.x > w) o |= 8; if (q.y < -w) o |= 16; if (q.y > w) o |= 32;
+								out &= o;
+							}
+							if (out) continue;
+						}
 					}
 					else
 					{
@@ -2620,6 +2815,39 @@ namespace p3d {
 						if (lc.x + rn < -1.f || lc.x - rn > 1.f || lc.y + rn < -1.f || lc.y - rn > 1.f) continue;
 					}
 					visible.push_back(ci);
+				}
+				if (local && keeping)
+				{
+					// (what the tile would be drawn with, as one number: each caster's mesh, place and cut. What moves by
+					// itself - bones, the wind, a set culled or faded by the eye - is never the same twice; and each tile is
+					// drawn again every 64th frame whatever it holds, for what the number cannot see - a texture streamed in)
+					uint64 h = 1469598103934665603ull;
+					const auto mix = [&h](const void* p, size_t n) { const uint8* b = (const uint8*)p; for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; } };
+					const bool again = (frameNumber + t) % 64 == 0; bool alive = false;
+					for (uint32 ci : visible)
+					{
+						const DrawItem &it = items[ci];
+						if (it.skinned || it.wind[0] > 0.f || it.cullVisible || it.fades || it.movesItself) { alive = true; if (keepLog) { why[it.skinned ? 0 : it.cullVisible ? 2 : it.fades ? 3 : it.movesItself ? 4 : 1]++; } break; }
+						mix(&it.gpu, sizeof(it.gpu)); mix(it.model.m, sizeof(it.model.m)); mix(&it.baseMap.id, sizeof(it.baseMap.id));
+						mix(&it.alphaCutoff, sizeof(it.alphaCutoff)); mix(it.uv, sizeof(it.uv)); mix(it.shape, sizeof(it.shape)); mix(&it.lodFade, sizeof(it.lodFade));
+						mix(&it.instances.id, sizeof(it.instances.id)); mix(&it.instanceCount, sizeof(it.instanceCount));
+					}
+					KeptTile &kept = localKept[t];
+					if (!alive && !again && kept.drawn && kept.casters == h && memcmp(kept.viewProjection.m, localTiles[t].viewProjection.m, sizeof(kept.viewProjection.m)) == 0) { tilesKept++; continue; }
+					if (keepLog && !alive) why[again ? 5 : !kept.drawn ? 6 : kept.casters != h ? 7 : 8]++;
+					kept.drawn = !alive; kept.casters = h; kept.viewProjection = localTiles[t].viewProjection;
+					tilesDrawn++;
+				}
+				if (keeping)
+				{
+					if (!shadowClearGroup)
+					{
+						gfx::Device::BindGroupEntry e[2]; e[0].binding = 0; e[0].buffer = cascadeData; e[0].size = 64;
+						e[1].binding = 3; e[1].buffer = bonePalette;
+						shadowClearGroup = device->CreateBindGroup(shadowClearPipeline, e, 2);
+					}
+					ShadowDrawData none = {};
+					cl->SetPipeline(shadowClearPipeline); cl->SetBindGroup(shadowClearGroup, &offset, 1); cl->DrawData(&none, sizeof(none)); cl->Draw(3, 1, 0, 0);
 				}
 				for (size_t k = 0; k < visible.size();)
 				{
@@ -2672,6 +2900,43 @@ namespace p3d {
 						dd.wind[0] = di.wind[0]; dd.wind[1] = di.wind[1]; dd.wind[2] = di.wind[2]; dd.wind[3] = di.wind[3];
 						if (!batch) { dd.shape[0] = di.shape[0]; dd.shape[1] = di.shape[1]; }
 						cl->DrawData(&dd, sizeof(dd));
+						if (!batch && di.gpu->chunked && di.radius > (focus ? focusRadius : local ? (localTiles[t].ortho ? localTiles[t].halfSize : localTiles[t].farZ * std::min(localTiles[t].tanHalf, 1.f)) : cascadeRadius[c]) * 0.25f && !di.instances && !di.skinned && di.wind[0] <= 0.f)
+						{
+							// (a mesh in pieces: the pieces this cascade or tile can hold, the ones next to each other one draw)
+							const f32 scale = std::sqrt(std::max(di.model.m[0] * di.model.m[0] + di.model.m[1] * di.model.m[1] + di.model.m[2] * di.model.m[2], std::max(di.model.m[4] * di.model.m[4] + di.model.m[5] * di.model.m[5] + di.model.m[6] * di.model.m[6], di.model.m[8] * di.model.m[8] + di.model.m[9] * di.model.m[9] + di.model.m[10] * di.model.m[10])));
+							const Matrix to = (focus ? focusMatrix : local ? localTiles[t].view : cascadeMatrix[c]) * di.model;
+							const f32 across = focus ? focusRadius : local ? 1.f : cascadeRadius[c];
+							cl->SetVertexBuffer(0, di.gpu->vertices, 0);
+							cl->SetIndexBuffer(di.gpu->chunked, 0, true);
+							uint32 runFirst = 0, runCount = 0;
+							const auto holds = [&](const MeshGpu::Chunk &ch) -> bool
+							{
+								const Vec4 q = to * Vec4(ch.center, 1.f);
+								const f32 r = ch.radius * scale;
+								if (!local) { const f32 rn = r / across; return !(q.x + rn < -1.f || q.x - rn > 1.f || q.y + rn < -1.f || q.y - rn > 1.f); }
+								const LocalTile &lt = localTiles[t];
+								const f32 depth = -q.z;
+								if (depth + r < lt.nearZ || depth - r > lt.farZ) return false;
+								if (lt.ortho) return !(std::fabs(q.x) - r > lt.halfSize || std::fabs(q.y) - r > lt.halfSize);
+								const f32 slant = r * std::sqrt(1.f + lt.tanHalf * lt.tanHalf);
+								return !(std::fabs(q.x) - slant > depth * lt.tanHalf || std::fabs(q.y) - slant > depth * lt.tanHalf);
+							};
+							for (const MeshGpu::Chunk &gr : di.gpu->chunkGroups)
+							{
+								if (!holds(gr)) continue;
+								for (uint32 k = 0; k < gr.count; k++)
+								{
+									const MeshGpu::Chunk &ch = di.gpu->chunks[gr.first + k];
+									if (!holds(ch)) continue;
+									if (runCount && runFirst + runCount == ch.first) { runCount += ch.count; continue; }
+									if (runCount) { cl->DrawIndexed(runCount, 1, runFirst, 0, 0); drawnTris[local ? 0 : 2] += runCount / 3; }
+									runFirst = ch.first; runCount = ch.count;
+								}
+							}
+							if (runCount) { cl->DrawIndexed(runCount, 1, runFirst, 0, 0); drawnTris[local ? 0 : 2] += runCount / 3; }
+							continue;
+						}
+						drawnTris[local ? 1 : 2] += (uint64)(di.gpu->indexCount / 3) * (batch ? count : di.instances ? di.instanceCount : 1);
 						if (!batch) { DrawItemGeometry(cl, di); continue; }
 						cl->SetVertexBuffer(0, di.gpu->vertices, 0);
 						cl->SetVertexBuffer(1, batchRing, batchAt);
@@ -2682,7 +2947,25 @@ namespace p3d {
 				}
 			}
 		}
+		if (borrowing && shadowLender && shadowLender->shadowAtlas && localTilesUsed && device->PipelineReady(shadowCopyPipeline))
+		{
+			// (the lender's tiles as it last drew them, texel for texel: the rows of the atlas the tiles may stand in)
+			if (!shadowCopyGroup || !(shadowCopyFrom == shadowLender->shadowAtlas))
+			{
+				if (shadowCopyGroup) device->Destroy(shadowCopyGroup);
+				gfx::Device::BindGroupEntry e[3]; e[0].binding = 0; e[0].buffer = cascadeData; e[0].size = 64;
+				e[1].binding = 1; e[1].texture = shadowLender->shadowAtlas; e[2].binding = 2; e[2].sampler = pointClamp;
+				shadowCopyGroup = device->CreateBindGroup(shadowCopyPipeline, e, 3);
+				shadowCopyFrom = shadowLender->shadowAtlas;
+			}
+			const uint32 x = kShadowAtlasW / 2, rows = (localCap + kLocalTilesAcross - 1) / kLocalTilesAcross, hgt = rows * kLocalTile;
+			const uint32 at = slot * kShadowSlots * 256;
+			cl->SetViewport((f32)x, 0.f, (f32)(kShadowAtlasW / 2), (f32)hgt);
+			cl->SetScissor((int32_t)x, 0, kShadowAtlasW / 2, hgt);
+			cl->SetPipeline(shadowCopyPipeline); cl->SetBindGroup(shadowCopyGroup, &at, 1); cl->Draw(3, 1, 0, 0);
+		}
 		cl->EndPass();
+		if (keepLog && frameNumber % 120 == 0) echo("INFO: Renderer - local tiles kept " + std::to_string(tilesKept) + ", drawn " + std::to_string(tilesDrawn) + " (bones " + std::to_string(why[0]) + ", wind " + std::to_string(why[1]) + ", culled " + std::to_string(why[2]) + ", fading " + std::to_string(why[3]) + ", self-moved " + std::to_string(why[4]) + ", turn " + std::to_string(why[5]) + ", new " + std::to_string(why[6]) + ", casters " + std::to_string(why[7]) + ", matrix " + std::to_string(why[8]) + "); triangles: tiles in pieces " + std::to_string(drawnTris[0]) + ", tiles whole " + std::to_string(drawnTris[1]) + ", cascades " + std::to_string(drawnTris[2]));
 		graph.Use(cl, { { shadowAtlas, gfx::Access::ShaderRead } });
 	}
 
@@ -2714,14 +2997,17 @@ namespace p3d {
 		gfx::BufferDesc b; b.size = data.size() * sizeof(Instance); b.usage = gfx::BufVertex | gfx::BufStorage; b.debugName = "Renderer.Instances";     // (storage too: read by the GPU culling, instance_cull.comp)
 		g.buffer = device->CreateBuffer(b, data.data());
 		g.revision = rc->instanceRevision; g.count = (uint32)data.size();
+		g.serial = ++instanceSerials;
 		return &g;
 	}
 
 	void SceneRenderer::ForgetScene()
 	{
 		WaitIdle();
+		// (the views drawn with this one's meshes and textures first: what they keep by them)
+		for (SceneRenderer* r : std::vector<SceneRenderer*>(Live())) if (r != this && r->shareFrom == this) r->ForgetScene();
 		for (std::unordered_map<IGeometry*, MeshGpu>::iterator i = meshes.begin(); i != meshes.end(); ++i)
-			for (gfx::Buffer b : { i->second.vertices, i->second.indices, i->second.colors, i->second.skin }) if (b) device->Destroy(b);
+			for (gfx::Buffer b : { i->second.vertices, i->second.indices, i->second.colors, i->second.skin, i->second.sided, i->second.chunked }) if (b) device->Destroy(b);
 		meshes.clear(); bufferUsers.clear();
 		for (std::map<std::pair<Texture*, bool>, TextureGpu>::iterator i = textures.begin(); i != textures.end(); ++i) { if (i->second.texture) device->Destroy(i->second.texture); if (i->second.placeholder) device->Destroy(i->second.placeholder); }
 		textures.clear();
@@ -3141,6 +3427,8 @@ namespace p3d {
 			gfx::BufferDesc b; b.size = 256 * kFramesInFlight; b.usage = gfx::BufUniform; b.memory = gfx::Memory::Upload; b.debugName = "Renderer.TemporalAA";
 			taaData = device->CreateBuffer(b);
 			if (const char* e = getenv("PYROS_RENDERER_TAA")) taaOn = e[0] != '0';
+			if (const char* e = getenv("PYROS_TAA_MOTION")) taaMotion = (f32)atof(e);     // (test: this frame's share where things move, at 60 Hz; 0 the old third)
+			if (const char* e = getenv("PYROS_TAA_SHARPEN")) taaSharpen = (f32)atof(e);     // (test: the sharpen after the resolve, 0 off)
 			if (const char* e = getenv("PYROS_RENDERER_AA")) SetAntiAliasing(!strcmp(e, "fxaa") ? AntiAliasing::FXAA : !strcmp(e, "none") ? AntiAliasing::None : AntiAliasing::TAA);     // (taa, fxaa, none)
 		}
 	}
@@ -3285,7 +3573,8 @@ namespace p3d {
 			dd.surface[0] = std::max(dd.surface[0], gm->GetRoughness());
 		}
 		dd.surface[2] = 0.5f * gm->GetSpecularFactor();     // (surface.frag: f0 = 0.08 x this - the usual 4 %, scaled)
-		dd.surface[3] = gm->GetNormalMap() ? 1.f : 0.f;
+		// (w: 1 with a normal map, twice its clear coat in hundredths over that, and its grain in 512s - the DrawData is full)
+		dd.surface[3] = (gm->GetNormalMap() ? 1.f : 0.f) + 2.f * std::floor(gm->GetClearcoat() * 100.f + 0.5f) + 512.f * (f32)gm->GetGrain() + (gm->GetWearMap() ? 2048.f : 0.f);     // (and 2048 worn: its wear map in the height map's place)
 		// (its own light, as its flags say - surface.frag: lit by none without Diffuse, PBR or cel shading; by distance
 		// alone with Lighting2D) and an additive one's colour by its cover
 		{
@@ -3296,7 +3585,7 @@ namespace p3d {
 			const bool multiply = (sf == BlendFunc::Dst_Color && df == BlendFunc::Zero) || (sf == BlendFunc::Zero && df == BlendFunc::Src_Color);
 			dd.skin[3] = !Blended(gm) ? 0.f : multiply ? 2.f : df == BlendFunc::One ? 1.f : 0.f;     // (1 added, 2 multiplied)
 		}
-		dd.skin[1] = gm->GetDisplacementMap() ? std::max(gm->GetDisplacementHeight(), 0.f) : 0.f;     // (parallax: how deep its height map goes, in texcoord units)
+		dd.skin[1] = gm->GetDisplacementMap() && !gm->GetWearMap() ? std::max(gm->GetDisplacementHeight(), 0.f) : 0.f;     // (parallax: how deep its height map goes, in texcoord units)
 		const Vec3 em = gm->GetEmission();
 		dd.emission[0] = em.x; dd.emission[1] = em.y; dd.emission[2] = em.z;
 		dd.emission[3] = (gm->GetOptions() & ShaderUsage::AlphaTest) ? gm->GetAlphaCutoff() : 0.f;
@@ -4340,10 +4629,13 @@ namespace p3d {
 				pd.group = g;
 				pd.additive = d.blendMode == ParticleBlendMode::Additive;
 				const Vec4 c0 = SrgbToLinear(d.startColor), c1 = SrgbToLinear(d.endColor);
-				const f32 dd[20] = { c0.x, c0.y, c0.z, c0.w, c1.x, c1.y, c1.z, c1.w,
+				// (sheet: the texture a grid of frames - columns, rows, how many; w 1 each particle runs through them over its
+				// life from a frame of its own, 0 it keeps its own one)
+				const f32 dd[24] = { c0.x, c0.y, c0.z, c0.w, c1.x, c1.y, c1.z, c1.w,
 					d.startSize, d.endSize, d.sizeRandomJitter, (f32)d.sizeEase,
 					(f32)d.colorEase, d.fadeInFraction, d.fadeOutFraction, d.softness,
-					ps->IsLit() ? 1.f + ps->GetLocalLightGain() : 0.f, ps->GetForwardScatter(), pd.additive ? 1.f : 0.f, d.stretch };     // (light.x: lit, 1 + its share of the lamps)
+					ps->IsLit() ? 1.f + ps->GetLocalLightGain() : 0.f, ps->GetForwardScatter(), pd.additive ? 1.f : 0.f, d.stretch,     // (light.x: lit, 1 + its share of the lamps)
+					(f32)std::max(1u, d.sheetColumns), (f32)std::max(1u, d.sheetRows), (f32)(d.sheetFrames ? d.sheetFrames : std::max(1u, d.sheetColumns) * std::max(1u, d.sheetRows)), d.sheetAnimate ? 1.f : 0.f };
 				memcpy(pd.dd, dd, sizeof(dd));
 				particleDraws.push_back(pd);
 			}
@@ -4706,8 +4998,9 @@ namespace p3d {
 	{
 		PYROS_PROFILE_SCOPE("R.Gather");
 		textureMsThisFrame = 0.0;     // (the frame's budget for making textures: TextureFor)
+		texturesHeld = 0;
 		items.clear(); opaqueOrder.clear(); transparentOrder.clear(); worldTextOrder.clear();
-		boneScratch.clear();
+		boneScratch.clear(); sharedBoneBase.clear();
 		skyboxSource = nullptr;
 		if (!scene) return;
 		// Sprites and 2D lines that changed since the scene was last drawn get their quads now, and their batches
@@ -4768,6 +5061,7 @@ namespace p3d {
 			}
 			for (const LocalTile &t : localTiles)
 			{
+				if (!t.used || borrowing) continue;     // (a borrowed tile: its casters are the lender's to gather)
 				if (t.ortho) { const f32 w = 3.f * t.halfSize + 100.f + r; if (d2 < w * w) return true; }
 				else
 				{
@@ -4943,7 +5237,7 @@ namespace p3d {
 			// generation, are never passed over here: making a record changes the renderer's map
 			const uint32 n = (uint32)listedCount;
 			passFlags.resize(n);
-			const uint64 scanNow = contentScan, lostAt = contentLostAt;
+			const uint64 scanNow = contentScan, lostAt = shareFrom ? ~0ull : contentLostAt;     // (shared meshes: their writes are counted by their owner's gathers, not this one's - each one's content asked)
 			auto passRange = [&](const uint32 begin, const uint32 end)
 			{
 				for (uint32 ci = begin; ci < end; ci++)
@@ -5030,7 +5324,7 @@ namespace p3d {
 			// textures and geometry are looked at - most of an island's meshes, every frame)
 			if (placeSame && !instancedComponent && !md.movesItself && !md.skybox && md.gpu && md.material == material && md.geometry == rm->Geometry
 				&& md.geometryRevision == rm->Geometry->buffersRevision && !needed(md.center, md.radius, rc->IsCastingShadows() && !md.impostor)
-				&& ((md.contentSeenAt > contentLostAt && md.gpu->writtenAt < md.contentSeenAt) || ContentRevision(rm->Geometry) == md.content)) { md.contentSeenAt = contentScan; passedOver++; continue; }     // (and its vertices not written again since: a trail or a rope built in the world each frame - its sphere is theirs)
+				&& ((!shareFrom && md.contentSeenAt > contentLostAt && md.gpu->writtenAt < md.contentSeenAt) || ContentRevision(rm->Geometry) == md.content)) { md.contentSeenAt = contentScan; passedOver++; continue; }     // (and its vertices not written again since: a trail or a rope built in the world each frame - its sphere is theirs)
 			bool stale = md.material != material || md.geometry != rm->Geometry || md.geometryRevision != rm->Geometry->buffersRevision || md.instanced != instancedComponent
 				|| md.materialId != material->GetInternalID() || md.geometryId != rm->Geometry->GetInstanceID();
 			if (!stale && md.cm) stale = md.surfaceRevision != md.cm->GetSurfaceRevision();
@@ -5038,7 +5332,7 @@ namespace p3d {
 			if (!stale && md.gpu) stale = md.sided != (md.cull == CullFace::DoubleSided && md.gpu->sidedCount > 0 && md.gpu->sidedRevision == md.gpu->revision);     // (its mesh made again, with or without faces back to back)
 			if (!stale && md.gm)
 			{
-				Texture* const maps[5] = { md.gm->GetColorMap(), md.gm->GetNormalMap(), md.gm->GetMetallicRoughnessMap(), md.gm->GetEmissionMap(), md.gm->GetDisplacementMap() };
+				Texture* const maps[5] = { md.gm->GetColorMap(), md.gm->GetNormalMap(), md.gm->GetMetallicRoughnessMap(), md.gm->GetEmissionMap(), md.gm->GetWearMap() ? md.gm->GetWearMap() : md.gm->GetDisplacementMap() };
 				for (int k = 0; k < 5 && !stale; k++) stale = maps[k] != md.maps[k] || (maps[k] && maps[k]->GetCpuRevision() != md.mapRevisions[k]);
 				if (!stale) stale = md.textureEpoch != textureEpoch;     // (a texture forgotten: its group, its baseMap may have been it)
 			}
@@ -5070,7 +5364,7 @@ namespace p3d {
 				}
 				if (md.gm)
 				{
-					Texture* const maps[5] = { md.gm->GetColorMap(), md.gm->GetNormalMap(), md.gm->GetMetallicRoughnessMap(), md.gm->GetEmissionMap(), md.gm->GetDisplacementMap() };
+					Texture* const maps[5] = { md.gm->GetColorMap(), md.gm->GetNormalMap(), md.gm->GetMetallicRoughnessMap(), md.gm->GetEmissionMap(), md.gm->GetWearMap() ? md.gm->GetWearMap() : md.gm->GetDisplacementMap() };
 					for (int k = 0; k < 5; k++) { md.maps[k] = maps[k]; md.mapRevisions[k] = maps[k] ? maps[k]->GetCpuRevision() : 0; }
 					md.impostor = (md.gm->GetOptions() & ShaderUsage::Impostor) != 0 && md.gm->GetImpostor().w > 0.f;     // (an instanced set's, or one object's - a far level of detail)
 					md.alphaCut = (md.gm->GetOptions() & ShaderUsage::AlphaTest) != 0 && maps[0] != nullptr && !md.impostor;     // (an impostor cuts in its own stage)
@@ -5104,7 +5398,7 @@ namespace p3d {
 				RenderingInstancedComponent* ic = static_cast<RenderingInstancedComponent*>(rc);
 				InstancesGpu* inst = InstancesFor(ic, it.gpu);
 				if (!inst) continue;
-				it.instances = inst->buffer;
+				it.instances = inst->buffer; it.instanceSerial = inst->serial;
 				it.instanceCount = std::min(ic->InstancesToDraw(), inst->count);
 				if (it.instanceCount == 0) continue;
 				WorldSphere(inst->center, inst->radius, it.model, it.center, it.radius);
@@ -5210,14 +5504,19 @@ namespace p3d {
 			it.visible = true;
 			// (posed by its bones: this frame's into the palette)
 			{
-				const std::vector<Matrix> &bones = rm->BonesToDraw();
+				// (or another's: a palette shared by many meshes - RenderingMesh::BonesFrom - sent once, each reading it)
+				const RenderingMesh* from = rm->BonesFrom ? rm->BonesFrom : rm;
+				const std::vector<Matrix> &bones = from->BonesToDraw();
 				if (!bones.empty() && it.gpu->skin && !instancedComponent)
 				{
-					if (boneScratch.size() + bones.size() <= kMaxBones)
+					const std::unordered_map<const RenderingMesh*, uint32>::const_iterator sent = rm->BonesFrom ? sharedBoneBase.find(from) : sharedBoneBase.end();
+					if (sent != sharedBoneBase.end()) { it.skinned = true; it.boneBase = sent->second; }
+					else if (boneScratch.size() + bones.size() <= kMaxBones)
 					{
 						it.skinned = true;
 						it.boneBase = (uint32)((frameNumber % kFramesInFlight) * kMaxBones + boneScratch.size());
 						boneScratch.insert(boneScratch.end(), bones.begin(), bones.end());
+						if (rm->BonesFrom) sharedBoneBase[from] = it.boneBase;
 					}
 					else if (!warnedBones) { warnedBones = true; fprintf(stderr, "[renderer] more than %u bones in a frame: the rest drawn unposed\n", kMaxBones); }
 				}
@@ -5234,6 +5533,8 @@ namespace p3d {
 			}
 			if (cullingOn && !md.movesItself) for (const Vec4 &p : planes)
 				if (p.x * it.center.x + p.y * it.center.y + p.z * it.center.z + p.w < -it.radius) { it.visible = false; break; }
+			// (a shadow alone - GenericShaderMaterial::SetShadowOnly: a caster as one out of sight is, never drawn to be seen)
+			if (md.gm && md.gm->IsShadowOnly()) { it.visible = false; if (!it.caster) continue; }
 			// (seen: what poses itself only while it is seen - a skinned body, WasSeenRecently - is told so. Lost when the old
 			// renderer went, every bot the game animates only in sight stood in whatever pose it last had, or its bind pose)
 			if (it.visible && rm->renderingComponent) rm->renderingComponent->MarkSeen();
@@ -5242,13 +5543,22 @@ namespace p3d {
 			// drew its first group's white placeholders - its swell 1 m everywhere, the water stood 1.75 m high)
 			if (it.visible && md.group && md.cm && md.pipeline) md.group = CustomGroupFor(md.cm, md.surface, md.pipeline);
 			// (made with a fallback for a map that was past the frame's budget: made again, while there is budget, until it has them all)
-			if (it.visible && md.texturesPending && md.gm && textureMsThisFrame < 4.0)
+			// (a caster out of sight too - its cut picture is its shadow's: a shadow-only tree card with the white stand-in cast a square)
+			if ((it.visible || it.caster) && md.texturesPending && md.gm && textureMsThisFrame < 4.0)
 			{
 				md.texturesPending = false;
 				textureDeferred = false;
 				if (md.alphaCut) md.baseMap = TextureFor(md.maps[0], true, white, true);
 				if (md.group) md.group = gfx::BindGroup();
 				if (textureDeferred) md.texturesPending = true;
+			}
+			// (a SceneView's picture changed since its group was made, and it shows one: the group made again)
+			if (md.group && !md.cm && md.viewTexGen != g_viewTexGen.load())
+			{
+				md.viewTexGen = g_viewTexGen.load();
+				bool shows = false;
+				for (Texture* t : md.maps) if (t && ViewTextures().count(t)) shows = true;
+				if (shows) md.group = gfx::BindGroup();
 			}
 			// (its pipelines and bind group: made once, the group once the pipeline is ready)
 			if (it.visible && !md.group)
@@ -5293,6 +5603,8 @@ namespace p3d {
 			}
 			// (cut by its picture's alpha - leaves, an impostor's far trees - and that picture not made yet: not drawn till it is.
 			// With the white stand-in, each was a white card)
+			// (counted: drawn with a stand-in for a map not made yet, or held back till it is - PendingDraws, a bake waits)
+			if (it.visible && md.texturesPending) texturesHeld++;
 			if (md.texturesPending && (md.alphaCut || md.impostor) && md.maps[0])
 			{
 				std::map<std::pair<Texture*, bool>, TextureGpu>::const_iterator b = textures.find(std::make_pair(md.maps[0], true));
@@ -5339,8 +5651,13 @@ namespace p3d {
 					}
 					ic.capacity = x.instanceCount;
 				}
+				// (its stream made again since this slot's group was bound - a set whose instances a script moves: the
+				// device gave the new buffer the old one's id, so the key matched and the group read the destroyed buffer.
+				// Every piece of track debris laid after the first frame of a race was never drawn)
+				if (ic.group[cslot] && ic.boundSerial[cslot] != x.instanceSerial) { device->Destroy(ic.group[cslot]); ic.group[cslot] = gfx::BindGroup(); }
 				if (!ic.group[cslot])
 				{
+					ic.boundSerial[cslot] = x.instanceSerial;
 					gfx::Device::BindGroupEntry e[3];
 					e[0].binding = 1; e[0].buffer = x.instances; e[0].size = (uint64)x.instanceCount * 80;
 					e[1].binding = 2; e[1].buffer = ic.visible[cslot]; e[1].size = (uint64)ic.capacity * 80;
@@ -5364,6 +5681,7 @@ namespace p3d {
 		}
 		notDrawnYet = 0;
 		for (const DrawItem &x : items) if (x.visible && !x.group) notDrawnYet++;     // (its pipeline still being made: not drawn this frame)
+		notDrawnYet += texturesHeld;     // (and those whose maps were not all made: the oak's leaves, black in 58 of an impostor bake's 64 views)
 		for (uint32 i = 0; i < items.size(); i++)
 		{
 			// (text in the world: drawn unlit, as text - the characters' colours ride in its normals)
@@ -5922,11 +6240,12 @@ namespace p3d {
 
 	SceneRenderer::MeshGpu* SceneRenderer::MeshFor(IGeometry* g)
 	{
+		if (shareFrom) return shareFrom->MeshFor(g);     // (the meshes of the view it is drawn beside: SetShareFrom)
 		MeshGpu &m = meshes[g];
 		// (another geometry made where a freed one was: not its buffers - made again)
 		if (m.geometryId != g->GetInstanceID())
 		{
-			for (gfx::Buffer b : { m.vertices, m.indices, m.colors, m.skin, m.sided }) if (b) device->Destroy(b);
+			for (gfx::Buffer b : { m.vertices, m.indices, m.colors, m.skin, m.sided, m.chunked }) if (b) device->Destroy(b);
 			m = MeshGpu();
 			m.geometryId = g->GetInstanceID();
 		}
@@ -6010,8 +6329,72 @@ namespace p3d {
 		Vec3 lo(1e30f, 1e30f, 1e30f), hi(-1e30f, -1e30f, -1e30f);
 		for (const Vertex &vx : v) { lo = Vec3(std::min(lo.x, vx.p[0]), std::min(lo.y, vx.p[1]), std::min(lo.z, vx.p[2])); hi = Vec3(std::max(hi.x, vx.p[0]), std::max(hi.y, vx.p[1]), std::max(hi.z, vx.p[2])); }
 		m.center = (lo + hi) * 0.5f;
+		m.half = hi - m.center; m.boxed = !v.empty();
 		m.radius = 0.f;
 		for (const Vertex &vx : v) m.radius = std::max(m.radius, (Vec3(vx.p[0], vx.p[1], vx.p[2]) - m.center).magnitude());
+		// (a geometry whose vertex stage puts it elsewhere - an ImpostorQuad: the bounds it states)
+		if (g->HasStatedBounds())
+		{
+			m.center = g->GetBoundingSphereCenter(); m.radius = g->GetBoundingSphereRadius();
+			m.half = (g->GetBoundingMaxValue() - g->GetBoundingMinValue()) * 0.5f;
+		}
+		// Its pieces: the triangles in the order of their centres along a curve that keeps neighbours together, cut
+		// into runs - each with the sphere of its own vertices
+		if (m.chunked) { device->Destroy(m.chunked); m.chunked = gfx::Buffer(); }
+		m.chunks.clear(); m.chunkGroups.clear();
+		static const bool chunksOff = getenv("PYROS_CHUNKS_OFF") != nullptr;
+		const uint32 kChunkTriangles = 1024, kChunkGroup = 8;
+		const uint32 triangles = (uint32)(indexCount / 3);
+		if (!chunksOff && !m.skin && triangles >= kChunkTriangles * 2)
+		{
+			const Vec3 size(std::max(hi.x - lo.x, 1e-6f), std::max(hi.y - lo.y, 1e-6f), std::max(hi.z - lo.z, 1e-6f));
+			const auto spread = [](uint32 x) { x &= 1023; x = (x | (x << 16)) & 0x030000ff; x = (x | (x << 8)) & 0x0300f00f; x = (x | (x << 4)) & 0x030c30c3; x = (x | (x << 2)) & 0x09249249; return x; };
+			std::vector<std::pair<uint32, uint32> > order(triangles);
+			bool sound = true;
+			for (uint32 t = 0; t < triangles && sound; t++)
+			{
+				const uint32 a = indexData[t * 3], b = indexData[t * 3 + 1], c = indexData[t * 3 + 2];
+				if (a >= count || b >= count || c >= count) { sound = false; break; }
+				const f32 cx = (v[a].p[0] + v[b].p[0] + v[c].p[0]) / 3.f, cy = (v[a].p[1] + v[b].p[1] + v[c].p[1]) / 3.f, cz = (v[a].p[2] + v[b].p[2] + v[c].p[2]) / 3.f;
+				const uint32 qx = (uint32)std::min(1023.f, std::max(0.f, (cx - lo.x) / size.x * 1023.f)), qy = (uint32)std::min(1023.f, std::max(0.f, (cy - lo.y) / size.y * 1023.f)), qz = (uint32)std::min(1023.f, std::max(0.f, (cz - lo.z) / size.z * 1023.f));
+				order[t] = std::make_pair(spread(qx) | (spread(qy) << 1) | (spread(qz) << 2), t);
+			}
+			if (sound)
+			{
+				std::sort(order.begin(), order.end());
+				std::vector<uint32> out((size_t)triangles * 3);
+				for (uint32 first = 0; first < triangles; first += kChunkTriangles)
+				{
+					const uint32 n = std::min(kChunkTriangles, triangles - first);
+					Vec3 clo(1e30f, 1e30f, 1e30f), chi(-1e30f, -1e30f, -1e30f);
+					for (uint32 k = 0; k < n; k++)
+						for (uint32 e = 0; e < 3; e++)
+						{
+							const uint32 vi = indexData[order[first + k].second * 3 + e];
+							out[(size_t)(first + k) * 3 + e] = vi;
+							clo = Vec3(std::min(clo.x, v[vi].p[0]), std::min(clo.y, v[vi].p[1]), std::min(clo.z, v[vi].p[2])); chi = Vec3(std::max(chi.x, v[vi].p[0]), std::max(chi.y, v[vi].p[1]), std::max(chi.z, v[vi].p[2]));
+						}
+					MeshGpu::Chunk ch; ch.center = (clo + chi) * 0.5f; ch.radius = (chi - ch.center).magnitude(); ch.first = first * 3; ch.count = n * 3;
+					m.chunks.push_back(ch);
+				}
+				for (uint32 first = 0; first < m.chunks.size(); first += kChunkGroup)
+				{
+					const uint32 n = std::min(kChunkGroup, (uint32)m.chunks.size() - first);
+					Vec3 glo(1e30f, 1e30f, 1e30f), ghi(-1e30f, -1e30f, -1e30f);
+					for (uint32 k = 0; k < n; k++)
+					{
+						const MeshGpu::Chunk &ch = m.chunks[first + k];
+						glo = Vec3(std::min(glo.x, ch.center.x - ch.radius), std::min(glo.y, ch.center.y - ch.radius), std::min(glo.z, ch.center.z - ch.radius));
+						ghi = Vec3(std::max(ghi.x, ch.center.x + ch.radius), std::max(ghi.y, ch.center.y + ch.radius), std::max(ghi.z, ch.center.z + ch.radius));
+					}
+					MeshGpu::Chunk gr; gr.center = (glo + ghi) * 0.5f; gr.first = first; gr.count = n;
+					for (uint32 k = 0; k < n; k++) gr.radius = std::max(gr.radius, (m.chunks[first + k].center - gr.center).magnitude() + m.chunks[first + k].radius);
+					m.chunkGroups.push_back(gr);
+				}
+				gfx::BufferDesc cb; cb.size = out.size() * sizeof(uint32); cb.usage = gfx::BufIndex; cb.debugName = "Renderer.Chunked";
+				m.chunked = device->CreateBuffer(cb, out.data());
+			}
+		}
 		return &m;
 	}
 
@@ -6149,7 +6532,7 @@ namespace p3d {
 				if (!p || p->GetScene() != scene || !p->GetOwner()) continue;
 				const ProbeState &st = probeStates[p];
 				const Vec3 at = p->GetOwner()->GetWorldPosition();
-				if (!st.seen || st.revision != p->GetCaptureRevision() || (at - st.seenFrom).magnitude() > 0.01f) { next = p; break; }
+				if (!st.seen || p->IsLive() || st.revision != p->GetCaptureRevision() || (at - st.seenFrom).magnitude() > 0.01f) { next = p; break; }
 			}
 		if (!next || next->GetScene() != scene || !next->GetOwner()) return;
 		ProbeState &st = probeStates[next];
@@ -6167,12 +6550,14 @@ namespace p3d {
 		if (!probeRenderer)
 		{
 			probeRenderer.reset(new SceneRenderer(device));
+			probeRenderer->SetShareFrom(this);     // (this one's meshes and textures: not a copy of the scene for its faces)
 			probeRenderer->SetName("Reflection probes");
 			probeRenderer->probesOn = false;
 			probeRenderer->SetTemporalAA(false);
 			probeRenderer->SetReflections(false);
 		}
 		SceneRenderer &r = *probeRenderer;
+		r.SetShadowLender(this);     // (the local lights' shadow tiles: this one's, not drawn again for each face)
 		r.ambient = ambient; r.background = background; r.skyOn = skyOn; r.hazeDensity = hazeDensity;
 		r.cloudCover = cloudCover; r.cloudSteps = cloudSteps; r.cloudShadow = cloudShadow;
 		r.surfaceCache = surfaceCache; r.lodOn = lodOn; r.cullingOn = cullingOn;
@@ -6187,7 +6572,7 @@ namespace p3d {
 			m.m[4] = u.x; m.m[5] = u.y; m.m[6] = u.z; m.m[7] = 0.f;
 			m.m[8] = -f.x; m.m[9] = -f.y; m.m[10] = -f.z; m.m[11] = 0.f;
 			m.m[12] = probeAt.x; m.m[13] = probeAt.y; m.m[14] = probeAt.z; m.m[15] = 1.f;
-			v.fovY = 90.f; v.nearZ = 0.05f; v.width = v.height = kProbeFace;
+			v.fovY = 90.f; v.nearZ = next->GetNear(); v.width = v.height = kProbeFace;
 			v.target = probeFaceLdr; v.hdrCopy = probeFaces[i]; v.hostFrame = true; v.ui = false;
 			r.Render(scene, v);
 			// (a view with something not drawn yet - its pipeline still being made - is drawn again next frame)
@@ -6197,7 +6582,7 @@ namespace p3d {
 		probeSeeing = nullptr;
 		st.seen = true; st.revision = probeRevision; st.seenFrom = probeAt;
 		probeFilterSlot = (uint32)st.slot;
-		echo("INFO: Renderer - reflection probe '" + next->GetOwner()->GetName() + "' seen, into block " + std::to_string(st.slot));
+		if (!next->IsLive()) echo("INFO: Renderer - reflection probe '" + next->GetOwner()->GetName() + "' seen, into block " + std::to_string(st.slot));
 	}
 
 	void SceneRenderer::SetRenderThread(const bool on)
@@ -6304,7 +6689,7 @@ namespace p3d {
 		waitMs = std::chrono::duration<f64, std::milli>(t1 - t0).count();
 		FrameProfiler::Instance().Begin("R.Setup");
 		const uint32 slot = (uint32)(frameNumber % kFramesInFlight);
-		const uint32 frameOffset = slot * kFrameDataSlot;
+		const uint32 frameOffset = (frameDataNext++ % kFrameDataSlots) * kFrameDataSlot;
 		// The scene's reflection probes: their atlas made the first time a scene has one (every surface group names it:
 		// made again with the targets), and the next one waiting seen - before this frame's own passes, which filter it
 		int32 probeFiltered = -1;
@@ -6388,6 +6773,7 @@ namespace p3d {
 			}
 			td[48] = taaHistory ? 1.f : 0.f; td[49] = 1.f - std::pow(1.f - (targetWidth < outputWidth ? 0.08f : 0.1f), std::max(postFrameSeconds, 1.f / 500.f) * 60.f); td[50] = taaJitter[0]; td[51] = taaJitter[1];     // (td[49], this frame's share, as a time: 0.1 at 60 Hz - a fixed 0.1 a frame kept the history a quarter as long at 240 fps)
 			td[52] = td[53] = td[54] = td[55] = 0.f;     // (the particle layers': written once they are gathered, below)
+			td[55] = taaMotion > 0.f ? std::min(0.25f, 1.f - std::pow(1.f - std::min(taaMotion, 0.9f), std::max(postFrameSeconds, 1.f / 500.f) * 60.f)) : 0.f;     // (w: this frame's share where things move - taaMotion at 60 Hz, by time; 0: the shader's old third)
 			td[54] = (1.f / 60.f) / std::max(postFrameSeconds, 1.f / 500.f);     // (z: frames of 60 Hz in this one - its moves read as speeds, taa.frag)
 			device->Upload(taaData, slot * 256, td, sizeof(td));
 			taaPreviousViewProjection = vp;
@@ -6434,7 +6820,7 @@ namespace p3d {
 			const char* dbg = getenv("PYROS_RENDERER_DEBUG");
 			const std::string d = dbg ? dbg : "";
 			fd.frame[3] = d == "cascades" ? 1.f : d == "ao-off" ? 2.f : d == "ao" ? 3.f : d == "shadows-off" ? 4.f : d == "cloudshadow" ? 5.f
-				: d == "albedo" ? 6.f : d == "normal" ? 7.f : d == "depth" ? 8.f : d == "ssr" ? 9.f : d == "ssrcolor" ? 10.f : d == "lod" ? 11.f : 0.f;
+				: d == "albedo" ? 6.f : d == "normal" ? 7.f : d == "depth" ? 8.f : d == "ssr" ? 9.f : d == "ssrcolor" ? 10.f : d == "lod" ? 11.f : d == "beads" ? 12.f : d == "coatssr" ? 13.f : d == "nobeads" ? 14.f : d == "ssrturn" ? 15.f : d == "glassssr" ? 16.f : 0.f;
 			if (debugView >= 0) fd.frame[3] = (f32)debugView;
 		}
 		{
@@ -6692,7 +7078,7 @@ namespace p3d {
 		else cloudShadowOn = false;
 		// (only with something casting: an 8192 x 4096 depth atlas cleared every frame for nothing was a scene without a
 		// sun's - and every impostor bake view's - largest cost)
-		if (scene && (sunShadowOn || !localTiles.empty())) graph.AddPass("Shadows", { { shadowAtlas, Depth } }, {}, [=](gfx::CommandList* cl) { RecordSunShadow(cl, scene, slot); });
+		if (scene && (sunShadowOn || localTilesUsed)) graph.AddPass("Shadows", { { shadowAtlas, Depth } }, {}, [=](gfx::CommandList* cl) { RecordSunShadow(cl, scene, slot); });
 		// (the big instanced sets culled instance by instance, before anything draws them)
 		graph.AddPass("InstanceCull", {}, {}, [=](gfx::CommandList* cl) { RecordInstanceCull(cl, slot); });
 		graph.AddPass("DepthAndAO", { { prepassDepth, Depth }, { velocityTex, Color }, { aoA, Color }, { aoB, Color } }, {},
@@ -6751,7 +7137,8 @@ namespace p3d {
 					auto sameBatch = [&](const DrawItem &a, const DrawItem &b)
 					{
 						return a.gpu == b.gpu && a.material == b.material && a.custom == b.custom && a.pipeline == b.pipeline && a.group == b.group && a.lodFade == 0.f && b.lodFade == 0.f
-							&& !a.instances && !b.instances && a.pipelineInstanced == b.pipelineInstanced && !a.skinned && !b.skinned;
+							&& !a.instances && !b.instances && a.pipelineInstanced == b.pipelineInstanced && !a.skinned && !b.skinned
+							&& !(a.material && a.material->GetWearMap());     // (worn: read in its own frame - the draw's matrix, which a batch has not)
 					};
 					auto drawList = [&](const std::vector<uint32> &order, const bool batching, const bool cutOnly = false)
 					{
@@ -6968,7 +7355,7 @@ namespace p3d {
 				g.shadowTint.x, g.shadowTint.y, g.shadowTint.z, g.shadowTint.w, g.highlightTint.x, g.highlightTint.y, g.highlightTint.z, g.highlightTint.w,
 				g.vignette, g.grain, g.chromatic, g.on ? 1.f : 0.f,
 				0.06f * rec.bloomIntensity, backdropNow.x, backdropNow.y, backdropNow.z,
-				rec.bloomThreshold, rec.bloomKnee, pipe == tonemapToDisplayPipeline ? 1.f : 0.f, 0.f,
+				rec.bloomThreshold, rec.bloomKnee, pipe == tonemapToDisplayPipeline ? 1.f : 0.f, taaOn ? taaSharpen : 0.f,     // (w: the picture sharpened after the temporal resolve)
 				lens.x, lens.y, lensOn ? lens.z : 0.f, std::max(lens.w, 1e-4f),
 				std::min(std::max(lensLook.x, 0.f), 1.f), std::min(std::max(lensLook.y, 0.f), 1.f), 1.f / (f32)(kBloomLevels - kLensBlurLevel), std::max(lensLook.z, 0.f),
 				lensLook.w > 0.f ? std::min(lensLook.w, 1.f) : 1.f, 0.f, 0.f, 0.f };     // (z: into the display texture - sRGB-encoded, for the asset effects)
@@ -7099,6 +7486,51 @@ namespace p3d {
 				graph.Use(cl, { { picture, gfx::Access::CopySrc } });
 				cl->CopyTexture(picture, view.hdrCopy);
 			}, true);
+		// The picture's mips (View::mipped): level 0 copied in, then each level the mean of the 2x2 above it (viewmip.frag)
+		// drawn into its own target and copied in
+		if (view.mipped && view.target && view.mipScratch.size() > 1)
+		{
+			const gfx::Format f = device->BackbufferFormat();
+			if (!viewMipPipeline || viewMipFormat != f)
+			{
+				gfx::GraphicsPipelineDesc p;
+				p.vertex = fullscreenVS; p.fragment = viewMipFS; p.cull = gfx::Cull::None; p.depthTest = p.depthWrite = false;
+				p.colorCount = 1; p.colorFormats[0] = f; p.drawDataBytes = 0;
+				p.material = { { 1, gfx::BindingKind::Texture2D, false, true }, { 2, gfx::BindingKind::Sampler, false, true } };
+				p.debugName = "Renderer.ViewMips"; viewMipPipeline = device->CreatePipeline(p); viewMipFormat = f;
+			}
+			if (device->PipelineReady(viewMipPipeline))
+				graph.AddPass("ViewMips", { { view.mipped, gfx::Access::CopyDst } }, {}, [=](gfx::CommandList* cl)
+				{
+					graph.Use(cl, { { view.target, gfx::Access::CopySrc } });
+					cl->CopyTextureToMip(view.target, view.mipped, 0);
+					graph.Use(cl, { { view.target, gfx::Access::ShaderRead } });
+					gfx::Texture src = view.target;
+					for (size_t k = 1; k < view.mipScratch.size(); k++)
+					{
+						const gfx::Texture dst = view.mipScratch[k];
+						const uint32 w = std::max(1u, view.width >> k), h = std::max(1u, view.height >> k);
+						graph.Use(cl, { { dst, gfx::Access::ColorTarget } });
+						gfx::PassDesc pd; pd.colorCount = 1; pd.colors[0].texture = dst; pd.colors[0].load = gfx::Load::DontCare;
+						pd.width = w; pd.height = h; pd.debugName = "ViewMip";
+						cl->BeginPass(pd);
+						cl->SetViewport(0.f, 0.f, (f32)w, (f32)h);
+						cl->SetPipeline(viewMipPipeline);
+						gfx::Device::BindGroupEntry e[2]; e[0].binding = 1; e[0].texture = src; e[1].binding = 2; e[1].sampler = pointClamp;
+						const gfx::BindGroup group = device->CreateBindGroup(viewMipPipeline, e, 2);
+						cl->SetBindGroup(group);
+						cl->Draw(3, 1, 0, 0);
+						cl->EndPass();
+						device->Destroy(group);
+						graph.Use(cl, { { dst, gfx::Access::CopySrc } });
+						cl->CopyTextureToMip(dst, view.mipped, (uint32_t)k);
+						graph.Use(cl, { { dst, gfx::Access::ShaderRead } });
+						src = dst;
+					}
+					graph.Use(cl, { { view.mipped, gfx::Access::ShaderRead } });
+					viewMipsMade = true;
+				}, true);
+		}
 		FrameProfiler::Instance().End();
 		// (recorded here, or on the render thread while the caller goes on with its game)
 		if (threaded && !view.hostFrame)

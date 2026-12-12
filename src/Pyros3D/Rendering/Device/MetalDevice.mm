@@ -232,6 +232,7 @@ namespace p3d { namespace gfx {
 			void DispatchIndirect(Buffer args, uint64_t offset) override;
 			void CopyBuffer(Buffer from, uint64_t fromOffset, Buffer to, uint64_t toOffset, uint64_t size) override;
 			void CopyTexture(Texture from, Texture to) override;
+			void CopyTextureToMip(Texture from, Texture to, uint32_t toMip) override;
 			void Timestamp(QueryPool, uint32_t) override {}          // (GPU times are each list's command buffer's own)
 			void BeginMarker(const char* n) override { if (render) [render pushDebugGroup:@(n ? n : "")]; else if (compute) [compute pushDebugGroup:@(n ? n : "")]; }
 			void EndMarker() override { if (render) [render popDebugGroup]; else if (compute) [compute popDebugGroup]; }
@@ -1289,6 +1290,14 @@ namespace p3d { namespace gfx {
 		{
 			TextureRec* a = dev->textures.Get(from.id); TextureRec* b = dev->textures.Get(to.id);
 			if (a && b && a->texture && b->texture) [Blit() copyFromTexture:a->texture toTexture:b->texture];
+		}
+		void MetalCommandList::CopyTextureToMip(Texture from, Texture to, uint32_t toMip)
+		{
+			TextureRec* a = dev->textures.Get(from.id); TextureRec* b = dev->textures.Get(to.id);
+			if (!a || !b || !a->texture || !b->texture || toMip >= b->desc.mips) return;
+			[Blit() copyFromTexture:a->texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+				sourceSize:MTLSizeMake(a->desc.width, a->desc.height, 1)
+				toTexture:b->texture destinationSlice:0 destinationLevel:toMip destinationOrigin:MTLOriginMake(0, 0, 0)];
 		}
 
 	}

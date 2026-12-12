@@ -16,7 +16,7 @@ layout(set = 0, binding = 0, std140) uniform DrawData
 	vec4 shadowTint, highlightTint;    // rgb, w strength
 	vec4 g2;              // vignette, grain, chromatic aberration, 1 when the scene has a grade
 	vec4 g3;              // x: the bloom's share of the picture; yzw the background where nothing is drawn (a scene with no sky's, linear)
-	vec4 g4;              // x: the bloom's threshold, y its knee - in exposed light
+	vec4 g4;              // x: the bloom's threshold, y its knee - in exposed light; w: the picture sharpened this much (0 off)
 	vec4 lens;            // the screen's lens: xy its centre (0..1, y down), z its radius, w its soft edge - shares of the height (z 0 off)
 	vec4 lensLook;        // x how blurred outside it (0..1: the picture to the bloom chain's blur), y how dark there, z the chain's sum to one,
 	                      // w: nearer than this (m) is kept sharp and as it is - the gun held up to the scope
@@ -91,6 +91,32 @@ vec3 ACESFitted(vec3 c)
 void Tonemap()
 {
 	vec3 hdr = Sane(texture(sampler2D(uScene, uLinearClamp), vUV).rgb);
+	// The picture sharpened (g4.w: how much, 0 off) - what the temporal resolve's filtering took, given back here on the
+	// finished picture, which stands still, not in the resolve against a frame that moves with its jitter. By the
+	// neighbourhood's own contrast (AMD's CAS): most where it is soft, none where an edge is already hard - no halo
+	if (uDraw.g4.w > 0.0)
+	{
+		vec2 px = 1.0 / vec2(textureSize(sampler2D(uScene, uLinearClamp), 0));
+		vec3 c = hdr / (1.0 + LumaOf(hdr));
+		vec3 n[4];
+		n[0] = Sane(texture(sampler2D(uScene, uLinearClamp), vUV + vec2(0.0, -px.y)).rgb);
+		n[1] = Sane(texture(sampler2D(uScene, uLinearClamp), vUV + vec2(-px.x, 0.0)).rgb);
+		n[2] = Sane(texture(sampler2D(uScene, uLinearClamp), vUV + vec2(px.x, 0.0)).rgb);
+		n[3] = Sane(texture(sampler2D(uScene, uLinearClamp), vUV + vec2(0.0, px.y)).rgb);
+		vec3 sum = vec3(0.0);
+		float lc = LumaOf(c), mn = lc, mx = lc;
+		for (int i = 0; i < 4; i++) { n[i] /= 1.0 + LumaOf(n[i]); float l = LumaOf(n[i]); mn = min(mn, l); mx = max(mx, l); sum += n[i]; }
+		float amount = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
+		// (not where the neighbourhood is all but flat: what differs there by a few percent is not detail the resolve
+		// softened but noise - a texture's grain, the ambient occlusion's, a dark panel's - and "most where it is soft"
+		// gave exactly that the most: each pixel's difference from its neighbours two and a half times over, "tiny white
+		// dots in asphalt and walls". From a contrast of 6 %, in full by 20 %)
+		amount *= smoothstep(0.06, 0.20, (mx - mn) / max(mx, 1e-3));
+		float w = -amount * uDraw.g4.w * 0.2;
+		c = max((c + sum * w) / (1.0 + 4.0 * w), vec3(0.0));
+		float l = min(LumaOf(c), 0.98);
+		hdr = c / (1.0 - l);
+	}
 	if (uDraw.g2.w > 0.5 && uDraw.g2.z > 0.0)
 	{
 		// (chromatic aberration: a cheap lens's fringes - red pushed out, blue pulled in, more toward the corners)
