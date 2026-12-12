@@ -4,7 +4,8 @@
 	branch = docking
 [submodule "src/Pyros3D/Ext/box3d"]
 	path = src/Pyros3D/Ext/box3d
-	url = https://github.com/erincatto/box3d.git
+	url = https://github.com/Peixinho/box3d.git
+	branch = pyros3d
 [submodule "src/Pyros3D/Ext/box2d"]
 	path = src/Pyros3D/Ext/box2d
 	url = https://github.com/erincatto/box2d.git
