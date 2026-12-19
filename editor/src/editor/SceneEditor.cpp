@@ -41,6 +41,8 @@
 #include <Pyros3D/Utils/Mouse3D/Mouse3D.h>
 #include "UIDispatch.h"
 #include "UI/EasingPreview.h"
+#include <Pyros3D/Utils/Tween/Tweens.h>
+#include <Pyros3D/Utils/Tween/TweenComponent.h>
 #include "SceneCommands.h"
 #include "AssetCommands.h"
 #include "UndoValueEdit.h"
@@ -4939,6 +4941,13 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 			}
 			if (ImGui::IsItemHovered())
 				ImGui::SetTooltip("Walks this object where a script sends it (setDestination), on the scene's\nnavigation mesh, round walls and the other agents.");
+			if (ImGui::MenuItem("Tween"))
+			{
+				pendingFoliageOp = { { "cmd", "add_tween" }, { "id", goId } };
+				ImGui::CloseCurrentPopup();
+			}
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Eases one property of this object (position, rotation, scale, or a UI\nelement's offset, size, tint or text colour) when the game starts: a door\nthat swings open, a pickup that bobs, a title that fades in.");
 			if (ImGui::MenuItem("Physics 2D"))
 			{
 				std::string perr;
@@ -5724,7 +5733,16 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 				PYROS_PROFILE_SCOPE("Editor.LuaGC");
 				p3d::LuaCollectWithinBudget(sharedLua, 1.0);
 			}
+			// the tweens the scripts (and Tween components) run, as the
+			// player runs them: after the scripts, before the settle
+			Tweens::Update(time);
 			// what the scripts have just moved is drawn where they put it
+			scene->SettleTransforms();
+		}
+#else
+		if (playMode)
+		{
+			Tweens::Update(time);
 			scene->SettleTransforms();
 		}
 #endif
@@ -7059,6 +7077,9 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 		if (scene) scene->SetTerrainHorizon(std::shared_ptr<p3d::TerrainHorizon>());
 		// (what a game set for every view goes back to the engine's defaults)
 		RenderGlobals::Reset();
+		// (every tween was the game's; none carries on into edit mode, and
+		// the next play starts the clock afresh)
+		Tweens::Clear();
 #ifdef LUA_BINDINGS
 		if (sharedLua) p3d::LuaClearTasks(sharedLua);
 		LuaComponent::SetUpdatesEnabled(false);
@@ -7143,6 +7164,8 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 					static_cast<NavAgentComponent*>(cs[c].get())->SetRunning(false);
 				else if (cs[c] && cs[c]->GetComponentType() == ComponentType::CharacterController)
 					static_cast<CharacterController*>(cs[c].get())->SetRunning(false);
+				else if (cs[c] && cs[c]->GetComponentType() == ComponentType::Tween)
+					static_cast<TweenComponent*>(cs[c].get())->SetRunning(false);
 			for (size_t c = 0; c < cs.size(); ++c)
 				if (cs[c] && cs[c]->GetComponentType() == ComponentType::RenderingComponent)
 					static_cast<RenderingComponent*>(cs[c].get())->RestoreOwnGeometry();
@@ -10245,6 +10268,7 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 					DrawClothComponentProperties((GameObject*)SelectedSceneObject->GetPTR(), SelectedSceneObject->GetID());
 					DrawReflectionProbeProperties((GameObject*)SelectedSceneObject->GetPTR(), SelectedSceneObject->GetID());
 					DrawNavAgentProperties((GameObject*)SelectedSceneObject->GetPTR(), SelectedSceneObject->GetID());
+					DrawTweenProperties((GameObject*)SelectedSceneObject->GetPTR(), SelectedSceneObject->GetID());
 					DrawWorldCellProperties((GameObject*)SelectedSceneObject->GetPTR(), SelectedSceneObject->GetID());
 #ifdef LUA_BINDINGS
 					DrawGameObjectScriptProperties(SelectedSceneObject->GetID());
@@ -14435,15 +14459,16 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 			auto easeArg = [&](const char* key, uchar dflt, bool &bad) -> uchar {
 				if (!p.is_object() || !p.contains(key)) return dflt;
 				const std::string v = p.value(key, std::string());
-				for (unsigned m = 0; m + 1 < p3d::kInterpolationModeCount; m++)
+				for (unsigned m = 0; m < p3d::kInterpolationModeCount; m++)
 				{
+					if (m == p3d::INTERP_BEZIER) continue;
 					std::string name = InterpolationModeName((uchar)m);
 					std::string flat;
 					for (size_t i = 0; i < name.size(); i++)
-						if (name[i] != ' ' && name[i] != '/') flat += (char)tolower(name[i]);
+						if (name[i] != ' ' && name[i] != '/' && name[i] != '_') flat += (char)tolower(name[i]);
 					std::string want;
 					for (size_t i = 0; i < v.size(); i++)
-						if (v[i] != ' ' && v[i] != '/') want += (char)tolower(v[i]);
+						if (v[i] != ' ' && v[i] != '/' && v[i] != '_') want += (char)tolower(v[i]);
 					if (flat == want) return (uchar)m;
 				}
 				bad = true;
@@ -14454,7 +14479,7 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 			desc.colorEase = easeArg("colorEase", desc.colorEase, bad);
 			if (bad)
 			{
-				errOut = "unknown ease (linear, step, easein, easeout, easeinout)";
+				errOut = "unknown ease (linear, step, easein, easeout, easeinout, or a tween curve: quadin, cubicout, backinout, ... bounceout)";
 				return false;
 			}
 		}

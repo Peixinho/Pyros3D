@@ -766,7 +766,11 @@ _P3DA_VERSION = 2
 
 # Per-key interpolation, mirroring p3d::InterpolationMode in
 # include/Pyros3D/Utils/ModelLoaders/MultiModelLoader/AnimationLoader.h.
-_P3DA_INTERP = ["linear", "step", "ease_in", "ease_out", "ease_both", "bezier"]
+_P3DA_INTERP = ["linear", "step", "ease_in", "ease_out", "ease_both", "bezier"] + [
+    f"{family}_{kind}"
+    for family in ("quad", "cubic", "quart", "quint", "sine", "expo", "circ", "back", "elastic", "bounce")
+    for kind in ("in", "out", "in_out")
+]  # (the tween curves: appended, so the first six keep their numbers)
 
 # Clip flags, mirroring p3d::AnimationFlags in the same header.
 _P3DA_FLAG_LOOP = 1 << 0
@@ -2703,6 +2707,70 @@ def add_layer2d(project_path: str, scene_name: str, name: str,
     return _add_simple_component(project_path, scene_name, name, "add_layer2d", comp, "Layer2D",
                                  then=("set_layer2d", {"parallax": comp["parallax"], "visible": bool(visible),
                                                        "automatic": bool(automatic)}))
+
+
+# --- tweens -----------------------------------------------------------------
+
+_TWEEN_PROPERTIES = {"position": 3, "rotation": 3, "scale": 3, "uiOffset": 2, "uiSize": 2,
+                     "uiTint": 4, "textColor": 4}
+# The engine's names (Tweens::EaseNames) and the short ones scripts use.
+_TWEEN_EASES = ["linear"] + [f"{d}{c}" for c in ("Quad", "Cubic", "Quart", "Quint", "Sine", "Expo",
+                                               "Circ", "Back", "Elastic", "Bounce")
+                             for d in ("in", "out", "inOut")]
+_TWEEN_EASE_ALIASES = ["in", "out", "inout", "back", "bounce", "elastic"]
+
+
+@mcp.tool()
+def add_tween(project_path: str, scene_name: str, name: str, property: str = "position",
+              to: list[float] | None = None, relative: bool = True, duration: float = 1.0,
+              delay: float = 0.0, ease: str = "inOutSine", repeat: int = 0, yoyo: bool = False,
+              play_on_start: bool = True, real_time: bool = False) -> str:
+    """Give an object a Tween component (editor: Add > Tween): one property eased
+    to a value when the game starts.
+
+    property: position, rotation (radians), scale, uiOffset, uiSize (a UI rect's
+    offsetMin / offsetMax), uiTint (a UI image), textColor (a UI text).
+    to: 3 numbers for the transform, 2 for uiOffset/uiSize, 4 (r, g, b, a) for
+    the colours. relative=True adds `to` to the value it has when it starts
+    (a bob of [0, 0.5, 0]); False goes to it. ease: a pTween name such as
+    outCubic, inOutSine, outBack, outElastic, outBounce (get_tweens lists
+    them). repeat: times it plays again, -1 forever; yoyo: every other play
+    backwards. real_time: keeps moving while the game is paused (menus).
+
+    An object may have several. Live if the editor has the scene open (one
+    undo step), otherwise written to the scene file.
+    """
+    if property not in _TWEEN_PROPERTIES:
+        return _fail(f"unknown property '{property}' ({', '.join(_TWEEN_PROPERTIES)})")
+    if ease.lower() not in [e.lower() for e in _TWEEN_EASES + _TWEEN_EASE_ALIASES]:
+        return _fail(f"unknown ease '{ease}' ({', '.join(_TWEEN_EASES)})")
+    n = _TWEEN_PROPERTIES[property]
+    if to is None:
+        to = [0.0, 0.5, 0.0] if property == "position" else ([1.0] * n if property in ("scale", "uiTint", "textColor") else [0.0] * n)
+    if len(to) != n:
+        return _fail(f"'{property}' takes {n} numbers in `to`, got {len(to)}")
+    comp = {"type": "Tween", "property": property, "to": [float(v) for v in to], "relative": bool(relative),
+            "duration": max(float(duration), 0.0), "delay": max(float(delay), 0.0), "ease": ease,
+            "repeat": max(int(repeat), -1), "yoyo": bool(yoyo), "playOnStart": bool(play_on_start),
+            "realTime": bool(real_time)}
+
+    proj, err = _resolve_project(project_path)
+    if err:
+        return _fail(err)
+    scene_file = _scene_file(proj, scene_name)
+    live_args = {k: v for k, v in comp.items() if k != "type"}
+    live = _live_or_none("add_tween", dict({"name": name}, **live_args), scene_file)
+    if live is not None:
+        if isinstance(live, str):
+            return _fail(live)
+        return f"Added a {property} Tween to '{name}' (live editor)"
+    data = _load_scene(scene_file)
+    obj = _find_object(data, name)
+    if obj is None:
+        return _fail(f"object '{name}' not found in scene {scene_name}")
+    obj.setdefault("components", []).append(comp)
+    _save_scene(scene_file, data)
+    return f"Added a {property} Tween to '{name}' in scene {scene_name}"
 
 
 # --- tilemaps ---------------------------------------------------------------
@@ -5769,7 +5837,9 @@ def editor_command(cmd: str, args: dict | None = None, timeout: float = 120.0) -
       animation_preview_slope (degrees 0..35: the preview floor tilted, feet planted on it; answers feet positions)
       animation_mark_footsteps (clip, bones [names; default the rig's foot bones], name "step", band 0.2) - an event wherever a foot comes down, found in the motion; replaces earlier events of that name
       animation_key_interp (clip, bone, time, kind: column|position|rotation|scale,
-      interp: Linear|Step|...|Bezier, inTangent, outTangent)
+      interp: Linear|Step|Ease In|Ease Out|Ease In/Out|Bezier, or a tween
+      curve Quad|Cubic|Quart|Quint|Sine|Expo|Circ|Back|Elastic|Bounce + In|Out|In/Out
+      e.g. "Back Out", inTangent, outTangent)
       animation_ik action set also takes holdRotation, captureRotation
     Animation state machine (.p3dac)
       new_animator_controller (path), open_animator (path), save_animator (path),
@@ -5803,6 +5873,16 @@ def editor_command(cmd: str, args: dict | None = None, timeout: float = 120.0) -
       in Play. It walks the object on the scene's mesh in Detour's crowd (round
       walls and the others, links taken); Lua NavAgent.attach(go) or
       getComponent("NavAgent"):setDestination(x,y,z), :isMoving, :getSpeed.
+      Tween components (any number per object, addressed by index, 0 first):
+      get_tweens (name|id) -> tweens [...], eases [names]; add_tween /
+      set_tween (name|id, index, property, to, relative, duration, delay,
+      ease, repeat, yoyo, playOnStart, realTime) / remove_tween (name|id,
+      index); play_tween (name|id, index) in Play. property: position,
+      rotation (radians), scale, uiOffset, uiSize, uiTint, textColor; to: 3
+      numbers, 2 for uiOffset/uiSize, 4 (rgba) for tints. Each edit is one
+      undo step. The add_tween tool works without the editor too. Lua:
+      getComponent("Tween"):play() / :stop() / .onComplete; the tween table
+      (tween.move, tween.path, tween.track, ...) for tweens made in code.
       Lua: getNavMesh(scene) (the baked one), NavMesh.new() + addScene/
       addObject/addLink/build, :findPath(x0,y0,z0, x1,y1,z1) -> reached,
       {x,y,z,link}, :nearest, :raycast, :randomPoint, :save/:load.

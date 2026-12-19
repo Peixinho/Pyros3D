@@ -55,6 +55,7 @@ set(PYROS_ENGINE_SOURCE
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Bindings/PyrosLua2D.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Bindings/PyrosLuaAudio.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Bindings/PyrosLuaMisc.cpp
+	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Bindings/PyrosLuaTween.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Bindings/PyrosLuaJson.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Bindings/PyrosLuaUI.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Bindings/PyrosLuaNetwork.cpp
@@ -63,6 +64,8 @@ set(PYROS_ENGINE_SOURCE
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Fracture/Fracture.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/FPS/FPS.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/DeltaTime/DeltaTime.cpp
+	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Tween/Tweens.cpp
+	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Tween/TweenComponent.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Profiler/FrameProfiler.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Rendering/Components/Lights/ILightComponent.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Rendering/Components/Lights/PointLight/PointLight.cpp
@@ -224,5 +227,6 @@ if (EMSCRIPTEN)
 		${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Bindings/PyrosEmbindAudio.cpp
 		${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Bindings/PyrosEmbindMisc.cpp
 		${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Bindings/PyrosEmbindUI.cpp
+		${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Bindings/PyrosEmbindTween.cpp
 	)
 endif()

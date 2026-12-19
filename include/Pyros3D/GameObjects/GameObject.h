@@ -57,6 +57,12 @@ namespace p3d {
 		// here do. Cheap: it stops at the first ancestor already awake.
 		void Wake();
 		bool IsAwake() const { return _SubtreeAwake; }
+		// Alive exactly as long as this object: the weak_ptr expires in
+		// ~GameObject. For whoever holds only a raw pointer and must find out
+		// it is gone - a tween bound to the object (Tweens::LifetimeOf) stops
+		// rather than write to freed memory. Made on the first ask; a copy
+		// of the object gets its own.
+		std::weak_ptr<const void> GetLifetime() const { return _Lifetime.Get(); }
 		// This object and everything under it arrived while the game was
 		// running (a streamed cell): its components are registered a few
 		// milliseconds' worth a frame, not all in the frame it arrived - see
@@ -323,6 +329,15 @@ namespace p3d {
 
 		// Components
 		std::vector<std::shared_ptr<IComponent>> Components;
+
+		// (see GetLifetime)
+		struct LifetimeToken {
+			mutable std::shared_ptr<const void> token;
+			LifetimeToken() {}
+			LifetimeToken(const LifetimeToken &) {}
+			LifetimeToken &operator=(const LifetimeToken &) { return *this; }
+			std::weak_ptr<const void> Get() const { if (!token) token = std::make_shared<char>(); return token; }
+		} _Lifetime;
 
 	protected:
 

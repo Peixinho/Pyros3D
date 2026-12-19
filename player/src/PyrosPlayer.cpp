@@ -61,6 +61,7 @@
 #include <Pyros3D/Utils/Bindings/PyrosLuaView2D.h>
 #ifdef LUA_BINDINGS
 #include <Pyros3D/Utils/Bindings/PyrosLuaBindings.h>
+#include <Pyros3D/Utils/Tween/Tweens.h>
 
 // PYROS_BENCH_CAMERA=x,z,yaw,pitch (metres, degrees): the active camera held there, 1.7 m over the ground,
 // looking that way, every frame - and the world streamed, the terrain and the foliage thinned, round it.
@@ -1550,6 +1551,7 @@ void PyrosPlayer::ApplyPendingSceneLoadIfAny()
 #ifdef LUA_BINDINGS
 	p3d::LuaClearTasks(&lua);
 #endif
+	Tweens::Clear();             // (they were easing the old scene's things)
 	renderer->ForgetScene();     // (what it kept by the old scene's objects' addresses)
 	if (!LoadGameScene(rel))
 		echo("ERROR: loadScene(\"" + requested + "\") failed");
@@ -1783,6 +1785,13 @@ void PyrosPlayer::Update()
 		p3d::LuaCollectWithinBudget(&lua, 1.0);
 	}
 #endif
+	// The tweens, scripts' and components' alike, after the scripts that
+	// start them and before the settle, so what they move this frame is
+	// drawn this frame. Game time stops with pauseGame(); UI time does not.
+	{
+		PYROS_PROFILE_SCOPE("Player.Tweens");
+		Tweens::Update(time, sGamePaused);
+	}
 	// what the script has just moved is drawn where it put it
 	{
 		PYROS_PROFILE_SCOPE("Player.Settle");
@@ -2260,6 +2269,7 @@ void PyrosPlayer::Shutdown()
 	InputManager::RemoveEvent(Event::Type::OnMove, Event::Input::Mouse::Wheel, this, &PyrosPlayer::OnMouseWheel);
 	activePlayer = NULL;
 
+	Tweens::Clear();     // (before the scene, and the scripts whose functions they hold, go)
 	UnloadGameScene();
 #ifdef LUA_BINDINGS
 	// The game's own globals go, and what they held with them, while the

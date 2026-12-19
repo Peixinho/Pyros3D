@@ -36,6 +36,7 @@
 #include <Pyros3D/AnimationManager/Components/AnimatorComponent.h>
 #include <Pyros3D/Physics/Cloth/ClothComponent.h>
 #include <Pyros3D/Utils/Navigation/NavAgentComponent.h>
+#include <Pyros3D/Utils/Tween/TweenComponent.h>
 #include <Pyros3D/Physics/CharacterController.h>
 #include <Pyros3D/Rendering/GI/ReflectionProbes.h>
 #include <Pyros3D/AnimationManager/TextureAnimation.h>
@@ -1841,6 +1842,23 @@ static void ReadVolumetric(const json &j, ILightComponent *l)
 			const Vec3 e = rp->GetExtents();
 			j["extents"] = { e.x, e.y, e.z };
 			j["blend"] = rp->GetBlend();
+			return j;
+		}
+		case ComponentType::Tween:
+		{
+			TweenComponent* tw = dynamic_cast<TweenComponent*>(c);
+			j["type"] = "Tween";
+			j["property"] = TweenComponent::PropertyName(tw->GetProperty());
+			const Vec4 &to = tw->GetTo();
+			nlohmann::json tj = nlohmann::json::array();
+			const f32 all[4] = { to.x, to.y, to.z, to.w };
+			for (uint32 i = 0; i < TweenComponent::PropertyComponents(tw->GetProperty()); i++) tj.push_back(all[i]);
+			j["to"] = tj;
+			j["relative"] = tw->GetRelative();
+			j["duration"] = tw->GetDuration(); j["delay"] = tw->GetDelay();
+			j["ease"] = tw->GetEase();
+			j["repeat"] = tw->GetRepeat(); j["yoyo"] = tw->GetYoyo();
+			j["playOnStart"] = tw->GetPlayOnStart(); j["realTime"] = tw->GetRealTime();
 			return j;
 		}
 		case ComponentType::NavAgent:
@@ -4272,6 +4290,23 @@ static void ReadVolumetric(const json &j, ILightComponent *l)
 				rp->SetExtents(Vec3(j["extents"][0].get<f32>(), j["extents"][1].get<f32>(), j["extents"][2].get<f32>()));
 			rp->SetBlend(j.value("blend", rp->GetBlend()));
 			go->AddComponent(rp);
+		}
+		else if (type == "Tween")
+		{
+			std::shared_ptr<TweenComponent> tw = std::make_shared<TweenComponent>();
+			tw->SetProperty(TweenComponent::PropertyFromName(j.value("property", std::string("position"))));
+			if (j.contains("to") && j["to"].is_array())
+			{
+				f32 v[4] = { 0.f, 0.f, 0.f, 0.f };
+				for (size_t i = 0; i < 4 && i < j["to"].size(); i++) if (j["to"][i].is_number()) v[i] = j["to"][i].get<f32>();
+				tw->SetTo(Vec4(v[0], v[1], v[2], v[3]));
+			}
+			tw->SetRelative(j.value("relative", tw->GetRelative()));
+			tw->SetDuration(j.value("duration", tw->GetDuration())); tw->SetDelay(j.value("delay", tw->GetDelay()));
+			tw->SetEase(j.value("ease", tw->GetEase()));
+			tw->SetRepeat(j.value("repeat", tw->GetRepeat())); tw->SetYoyo(j.value("yoyo", tw->GetYoyo()));
+			tw->SetPlayOnStart(j.value("playOnStart", tw->GetPlayOnStart())); tw->SetRealTime(j.value("realTime", tw->GetRealTime()));
+			go->AddComponent(tw);
 		}
 		else if (type == "NavAgent")
 		{

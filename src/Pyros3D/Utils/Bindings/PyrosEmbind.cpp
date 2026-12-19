@@ -38,6 +38,7 @@ namespace p3d {
 	void PyrosEmbindAudioForceLink();
 	void PyrosEmbindMiscForceLink();
 	void PyrosEmbindUIForceLink();
+	void PyrosEmbindTweenForceLink();
 
 	void EnsurePyrosEmbindLinked()
 	{
@@ -50,6 +51,7 @@ namespace p3d {
 		PyrosEmbindAudioForceLink();
 		PyrosEmbindMiscForceLink();
 		PyrosEmbindUIForceLink();
+		PyrosEmbindTweenForceLink();
 	}
 }
 

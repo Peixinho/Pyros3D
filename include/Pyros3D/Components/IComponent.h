@@ -123,7 +123,9 @@ namespace p3d {
 			// A kinematic capsule walking through the physics world. See CharacterController.h.
 			CharacterController,
 			// What its box looks like from inside, for what shines there. See ReflectionProbes.h.
-			ReflectionProbe
+			ReflectionProbe,
+			// One property of its object eased to a value with the game. See TweenComponent.h.
+			Tween
 		};
 	}
 
