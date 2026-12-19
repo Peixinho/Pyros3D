@@ -7,6 +7,7 @@
 //       -L build -lPyrosEngine -llua5.4 -Wl,-rpath,$PWD/build
 //   /tmp/tweens
 #include <Pyros3D/Utils/Tween/Tweens.h>
+#include <Pyros3D/Core/Math/Easing.h>
 #include <Pyros3D/Utils/Tween/TweenComponent.h>
 #include <Pyros3D/Utils/Serialization/SceneSerializer.h>
 #include <Pyros3D/GameObjects/GameObject.h>
@@ -84,6 +85,21 @@ int main()
 		Tweens::EaseByName("nope", &found);
 		check(!found, "unknown names are reported");
 		check(Tweens::EaseNames().size() == 31 && Tweens::EaseNames()[0] == "linear", "31 pTween names for pickers");
+	}
+
+	// --- the same curves for keyframes and particle ramps ---------------------
+	{
+		check(kInterpolationModeCount == 36 && INTERP_BEZIER == 5 && INTERP_QUAD_IN == 6, "tween modes appended after the original six");
+		check(near(Ease(0.3f, INTERP_BACK_OUT), ptween::ease::outBack(0.3f)) && near(Ease(0.7f, INTERP_BOUNCE_IN_OUT), ptween::ease::inOutBounce(0.7f)),
+			"Ease() runs pTween's curves");
+		check(near(Ease(0.4f, INTERP_EASE_IN), 0.16f) && near(Ease(0.25f, INTERP_LINEAR), 0.25f) && Ease(0.5f, 200) == 0.5f,
+			"the original modes unchanged, unknown ones linear");
+		check(std::string(InterpolationModeName(INTERP_ELASTIC_IN_OUT)) == "Elastic In/Out" && std::string(InterpolationModeName(INTERP_QUAD_IN)) == "Quad In",
+			"names");
+		bool allDistinct = true;
+		for (uint32 m = kInterpolationFirstTweenMode; m < kInterpolationModeCount; m++)
+			if (!near(Ease(0.f, (uchar)m), 0.f) || !near(Ease(1.f, (uchar)m), 1.f)) allDistinct = false;
+		check(allDistinct, "every tween mode starts at 0 and ends at 1");
 	}
 
 	// --- GameObject helpers ----------------------------------------------

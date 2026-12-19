@@ -107,25 +107,63 @@ namespace EasingUI {
 		return changed;
 	}
 
+	// The modes as menu items: the original six, then one submenu per tween
+	// family (Quad, Cubic, ... Bounce: in, out, in/out), each item showing
+	// its curve while hovered. `pick` is called with the mode chosen.
+	inline void ModeMenuItems(const int current, const std::function<void(unsigned char)> &pick,
+		const bool allowBezier = true)
+	{
+		for (unsigned m = 0; m < p3d::kInterpolationFirstTweenMode; m++)
+		{
+			if (m == p3d::INTERP_BEZIER && !allowBezier) continue;
+			if (ImGui::MenuItem(p3d::InterpolationModeName((unsigned char)m), NULL, current == (int)m)) pick((unsigned char)m);
+		}
+		ImGui::Separator();
+		for (unsigned f = p3d::kInterpolationFirstTweenMode; f < p3d::kInterpolationModeCount; f += 3)
+		{
+			std::string family = p3d::InterpolationModeName((unsigned char)f);
+			family = family.substr(0, family.find(' '));
+			const bool inside = current >= (int)f && current < (int)f + 3;
+			if (!ImGui::BeginMenu((family + (inside ? " *" : "")).c_str())) continue;
+			for (unsigned m = f; m < f + 3; m++)
+			{
+				if (ImGui::MenuItem(p3d::InterpolationModeName((unsigned char)m), NULL, current == (int)m)) pick((unsigned char)m);
+				if (ImGui::IsItemHovered())
+				{
+					ImGui::BeginTooltip();
+					Curve((unsigned char)m);
+					ImGui::EndTooltip();
+				}
+			}
+			ImGui::EndMenu();
+		}
+	}
+
 	// Mode combo + thumbnail. Returns true on the frame the mode changes;
 	// `outMode` is updated in place. `allowBezier` is false for ramps with
 	// only two ends (particles), where there is no next key to take an
 	// incoming tangent from.
 	inline bool Picker(const char* label, unsigned char &outMode, const bool allowBezier = true)
 	{
-		const unsigned count = allowBezier
-			? p3d::kInterpolationModeCount : p3d::kInterpolationModeCount - 1;
 		bool changed = false;
 		ImGui::SetNextItemWidth(140.f);
-		if (ImGui::BeginCombo(label, p3d::InterpolationModeName(outMode)))
+		if (ImGui::BeginCombo(label, p3d::InterpolationModeName(outMode), ImGuiComboFlags_HeightLarge))
 		{
-			for (unsigned m = 0; m < count; m++)
+			for (unsigned m = 0; m < p3d::kInterpolationModeCount; m++)
 			{
+				if (m == p3d::INTERP_BEZIER && !allowBezier) continue;
+				if (m == p3d::kInterpolationFirstTweenMode) ImGui::Separator();
 				const bool sel = (outMode == (unsigned char)m);
 				if (ImGui::Selectable(p3d::InterpolationModeName((unsigned char)m), sel))
 				{
 					outMode = (unsigned char)m;
 					changed = true;
+				}
+				if (ImGui::IsItemHovered())
+				{
+					ImGui::BeginTooltip();
+					Curve((unsigned char)m);
+					ImGui::EndTooltip();
 				}
 				if (sel) ImGui::SetItemDefaultFocus();
 			}

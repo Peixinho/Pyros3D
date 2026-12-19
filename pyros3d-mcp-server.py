@@ -766,7 +766,11 @@ _P3DA_VERSION = 2
 
 # Per-key interpolation, mirroring p3d::InterpolationMode in
 # include/Pyros3D/Utils/ModelLoaders/MultiModelLoader/AnimationLoader.h.
-_P3DA_INTERP = ["linear", "step", "ease_in", "ease_out", "ease_both", "bezier"]
+_P3DA_INTERP = ["linear", "step", "ease_in", "ease_out", "ease_both", "bezier"] + [
+    f"{family}_{kind}"
+    for family in ("quad", "cubic", "quart", "quint", "sine", "expo", "circ", "back", "elastic", "bounce")
+    for kind in ("in", "out", "in_out")
+]  # (the tween curves: appended, so the first six keep their numbers)
 
 # Clip flags, mirroring p3d::AnimationFlags in the same header.
 _P3DA_FLAG_LOOP = 1 << 0
@@ -5833,7 +5837,9 @@ def editor_command(cmd: str, args: dict | None = None, timeout: float = 120.0) -
       animation_preview_slope (degrees 0..35: the preview floor tilted, feet planted on it; answers feet positions)
       animation_mark_footsteps (clip, bones [names; default the rig's foot bones], name "step", band 0.2) - an event wherever a foot comes down, found in the motion; replaces earlier events of that name
       animation_key_interp (clip, bone, time, kind: column|position|rotation|scale,
-      interp: Linear|Step|...|Bezier, inTangent, outTangent)
+      interp: Linear|Step|Ease In|Ease Out|Ease In/Out|Bezier, or a tween
+      curve Quad|Cubic|Quart|Quint|Sine|Expo|Circ|Back|Elastic|Bounce + In|Out|In/Out
+      e.g. "Back Out", inTangent, outTangent)
       animation_ik action set also takes holdRotation, captureRotation
     Animation state machine (.p3dac)
       new_animator_controller (path), open_animator (path), save_animator (path),

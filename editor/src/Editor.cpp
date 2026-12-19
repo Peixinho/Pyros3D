@@ -1478,7 +1478,7 @@ nlohmann::json Editor::HandleAgentCommand(const nlohmann::json& cmd)
 			int mode = -1;
 			for (unsigned m = 0; m < p3d::kInterpolationModeCount; m++)
 				if (A("interp") == p3d::InterpolationModeName((uchar)m)) mode = (int)m;
-			if (mode < 0) throw std::runtime_error("interp must be one of the InterpolationModeName names (Linear, Step, ..., Bezier)");
+			if (mode < 0) throw std::runtime_error("interp must be one of the InterpolationModeName names (Linear, Step, Ease In, Ease Out, Ease In/Out, Bezier, Quad In ... Bounce In/Out)");
 			const int keep = doc->activeClip;
 			doc->activeClip = clip;
 			doc->PushSnapshotEdit("Set interpolation", [&]() {

@@ -14459,15 +14459,16 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 			auto easeArg = [&](const char* key, uchar dflt, bool &bad) -> uchar {
 				if (!p.is_object() || !p.contains(key)) return dflt;
 				const std::string v = p.value(key, std::string());
-				for (unsigned m = 0; m + 1 < p3d::kInterpolationModeCount; m++)
+				for (unsigned m = 0; m < p3d::kInterpolationModeCount; m++)
 				{
+					if (m == p3d::INTERP_BEZIER) continue;
 					std::string name = InterpolationModeName((uchar)m);
 					std::string flat;
 					for (size_t i = 0; i < name.size(); i++)
-						if (name[i] != ' ' && name[i] != '/') flat += (char)tolower(name[i]);
+						if (name[i] != ' ' && name[i] != '/' && name[i] != '_') flat += (char)tolower(name[i]);
 					std::string want;
 					for (size_t i = 0; i < v.size(); i++)
-						if (v[i] != ' ' && v[i] != '/') want += (char)tolower(v[i]);
+						if (v[i] != ' ' && v[i] != '/' && v[i] != '_') want += (char)tolower(v[i]);
 					if (flat == want) return (uchar)m;
 				}
 				bad = true;
@@ -14478,7 +14479,7 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 			desc.colorEase = easeArg("colorEase", desc.colorEase, bad);
 			if (bad)
 			{
-				errOut = "unknown ease (linear, step, easein, easeout, easeinout)";
+				errOut = "unknown ease (linear, step, easein, easeout, easeinout, or a tween curve: quadin, cubicout, backinout, ... bounceout)";
 				return false;
 			}
 		}

@@ -2246,10 +2246,10 @@ void DrawCurves(AnimationEditorDocument& doc)
 			const AnimKeyRef r = *doc.selectedKeys.begin();
 			int mode = p3d::INTERP_LINEAR; float inTan = 1.f, outTan = 1.f;
 			GetRefInterpolation(doc, r, mode, inTan, outTan);
-			for (unsigned m = 0; m < p3d::kInterpolationModeCount; m++)
-				if (ImGui::MenuItem(p3d::InterpolationModeName((uchar)m), NULL, mode == (int)m))
-					doc.PushSnapshotEdit(std::string("Set interpolation: ") + p3d::InterpolationModeName((uchar)m),
-						[&]() { SetRefInterpolation(doc, r, (int)m, inTan, outTan); });
+			EasingUI::ModeMenuItems(mode, [&](unsigned char m) {
+				doc.PushSnapshotEdit(std::string("Set interpolation: ") + p3d::InterpolationModeName(m),
+					[&]() { SetRefInterpolation(doc, r, (int)m, inTan, outTan); });
+			});
 			ImGui::Separator();
 			if (ImGui::MenuItem("Delete key")) DeleteSelectedKeys(doc);
 		}
@@ -2756,19 +2756,15 @@ void DrawTimeline(AnimationEditorDocument& doc)
 				// Names come from p3d::InterpolationModeName so this menu, the
 				// particle inspector and the curve thumbnail cannot disagree
 				// about what a mode is called.
-				for (unsigned m = 0; m < p3d::kInterpolationModeCount; m++)
-				{
-					const char* label = p3d::InterpolationModeName((uchar)m);
-					if (ImGui::MenuItem(label, NULL, mode == (int)m))
-					{
-						std::vector<AnimKeyRef> targets(doc.selectedKeys.begin(), doc.selectedKeys.end());
-						doc.PushSnapshotEdit(std::string("Set interpolation: ") + label, [&]() {
-							for (size_t i = 0; i < targets.size(); i++)
-								if (targets[i].kind != ANIM_KEY_EVENT) SetRefInterpolation(doc, targets[i], (int)m, inTan, outTan);
-						});
-						mode = (int)m;
-					}
-				}
+				EasingUI::ModeMenuItems(mode, [&](unsigned char m) {
+					const char* label = p3d::InterpolationModeName(m);
+					std::vector<AnimKeyRef> targets(doc.selectedKeys.begin(), doc.selectedKeys.end());
+					doc.PushSnapshotEdit(std::string("Set interpolation: ") + label, [&]() {
+						for (size_t i = 0; i < targets.size(); i++)
+							if (targets[i].kind != ANIM_KEY_EVENT) SetRefInterpolation(doc, targets[i], (int)m, inTan, outTan);
+					});
+					mode = (int)m;
+				});
 				ImGui::EndMenu();
 			}
 
