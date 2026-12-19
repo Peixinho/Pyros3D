@@ -11,7 +11,9 @@
 //============================================================================
 
 #include <Pyros3D/Core/Math/Easing.h>
+#include <Pyros3D/Utils/Tween/Tweens.h>
 #include <imgui.h>
+#include <functional>
 #include <string>
 
 namespace EasingUI {
@@ -20,8 +22,10 @@ namespace EasingUI {
 	// maps to - so the straight diagonal IS linear, and any bow away from it
 	// is the easing. The faint diagonal stays drawn underneath as the
 	// reference to read that bow against.
-	inline void Curve(const unsigned char mode, const float outTangent = 1.f,
-		const float inTangent = 1.f, const ImVec2 &size = ImVec2(120.f, 52.f))
+	// Any curve t -> v, drawn the same way: what Curve() below and the
+	// tween pickers share.
+	inline void CurveOf(const std::function<float(float)> &f, const ImVec2 &size = ImVec2(120.f, 52.f),
+		const bool step = false)
 	{
 		ImDrawList* dl = ImGui::GetWindowDrawList();
 		const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -43,8 +47,9 @@ namespace EasingUI {
 		for (int i = 1; i <= kSamples; i++)
 		{
 			const float t = (float)i / (float)kSamples;
-			float v = p3d::Ease(t, mode, outTangent, inTangent);
-			// Bezier tangents can push the curve outside [0,1]; clamp only
+			float v = f(t);
+			// Bezier tangents (and back / elastic tweens) push the curve
+			// outside [0,1]; clamp only
 			// the DRAWING so an overshoot stays inside the box instead of
 			// scribbling over the panel.
 			if (v < -0.25f) v = -0.25f;
@@ -56,10 +61,50 @@ namespace EasingUI {
 
 		// Step holds at zero and then jumps, which as a flat line alone is
 		// indistinguishable from a bug - the riser says "this is deliberate".
-		if (mode == p3d::INTERP_STEP)
+		if (step)
 			dl->AddLine(ImVec2(b.x, a.y), b, IM_COL32(120, 200, 255, 120), 1.5f);
 
 		ImGui::Dummy(size);
+	}
+
+	inline void Curve(const unsigned char mode, const float outTangent = 1.f,
+		const float inTangent = 1.f, const ImVec2 &size = ImVec2(120.f, 52.f))
+	{
+		CurveOf([mode, outTangent, inTangent](float t) { return p3d::Ease(t, mode, outTangent, inTangent); },
+			size, mode == p3d::INTERP_STEP);
+	}
+
+	// A tween's easing (Tweens::EaseByName - what plays, not a copy of it).
+	inline void TweenCurve(const std::string &ease, const ImVec2 &size = ImVec2(120.f, 52.f))
+	{
+		const ptween::Ease f = p3d::Tweens::EaseByName(ease);
+		CurveOf([&f](float t) { return f(t); }, size);
+	}
+
+	// The tween easings, by name: each shows its curve while hovered.
+	// Returns true on the frame the choice changes.
+	inline bool TweenPicker(const char* label, std::string &ease)
+	{
+		bool changed = false;
+		ImGui::SetNextItemWidth(140.f);
+		if (ImGui::BeginCombo(label, ease.c_str()))
+		{
+			const std::vector<std::string> &names = p3d::Tweens::EaseNames();
+			for (size_t i = 0; i < names.size(); i++)
+			{
+				const bool sel = (ease == names[i]);
+				if (ImGui::Selectable(names[i].c_str(), sel)) { ease = names[i]; changed = true; }
+				if (ImGui::IsItemHovered())
+				{
+					ImGui::BeginTooltip();
+					TweenCurve(names[i]);
+					ImGui::EndTooltip();
+				}
+				if (sel) ImGui::SetItemDefaultFocus();
+			}
+			ImGui::EndCombo();
+		}
+		return changed;
 	}
 
 	// Mode combo + thumbnail. Returns true on the frame the mode changes;

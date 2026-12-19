@@ -42,6 +42,7 @@
 #include "UIDispatch.h"
 #include "UI/EasingPreview.h"
 #include <Pyros3D/Utils/Tween/Tweens.h>
+#include <Pyros3D/Utils/Tween/TweenComponent.h>
 #include "SceneCommands.h"
 #include "AssetCommands.h"
 #include "UndoValueEdit.h"
@@ -4940,6 +4941,13 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 			}
 			if (ImGui::IsItemHovered())
 				ImGui::SetTooltip("Walks this object where a script sends it (setDestination), on the scene's\nnavigation mesh, round walls and the other agents.");
+			if (ImGui::MenuItem("Tween"))
+			{
+				pendingFoliageOp = { { "cmd", "add_tween" }, { "id", goId } };
+				ImGui::CloseCurrentPopup();
+			}
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Eases one property of this object (position, rotation, scale, or a UI\nelement's offset, size, tint or text colour) when the game starts: a door\nthat swings open, a pickup that bobs, a title that fades in.");
 			if (ImGui::MenuItem("Physics 2D"))
 			{
 				std::string perr;
@@ -7156,6 +7164,8 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 					static_cast<NavAgentComponent*>(cs[c].get())->SetRunning(false);
 				else if (cs[c] && cs[c]->GetComponentType() == ComponentType::CharacterController)
 					static_cast<CharacterController*>(cs[c].get())->SetRunning(false);
+				else if (cs[c] && cs[c]->GetComponentType() == ComponentType::Tween)
+					static_cast<TweenComponent*>(cs[c].get())->SetRunning(false);
 			for (size_t c = 0; c < cs.size(); ++c)
 				if (cs[c] && cs[c]->GetComponentType() == ComponentType::RenderingComponent)
 					static_cast<RenderingComponent*>(cs[c].get())->RestoreOwnGeometry();
@@ -10258,6 +10268,7 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 					DrawClothComponentProperties((GameObject*)SelectedSceneObject->GetPTR(), SelectedSceneObject->GetID());
 					DrawReflectionProbeProperties((GameObject*)SelectedSceneObject->GetPTR(), SelectedSceneObject->GetID());
 					DrawNavAgentProperties((GameObject*)SelectedSceneObject->GetPTR(), SelectedSceneObject->GetID());
+					DrawTweenProperties((GameObject*)SelectedSceneObject->GetPTR(), SelectedSceneObject->GetID());
 					DrawWorldCellProperties((GameObject*)SelectedSceneObject->GetPTR(), SelectedSceneObject->GetID());
 #ifdef LUA_BINDINGS
 					DrawGameObjectScriptProperties(SelectedSceneObject->GetID());

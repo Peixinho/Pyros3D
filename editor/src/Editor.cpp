@@ -3143,6 +3143,15 @@ nlohmann::json Editor::HandleAgentCommand(const nlohmann::json& cmd)
 		r["ok"] = true;
 		return r;
 	}
+	// Tweens: get_tweens / add_tween / set_tween / remove_tween / play_tween {name|id, index?, ...}
+	// (see SceneEditorTween.cpp).
+	if (name == "get_tweens" || name == "add_tween" || name == "set_tween" || name == "remove_tween" || name == "play_tween")
+	{
+		nlohmann::json r;
+		if (!sceneView->AgentTween(name, a, r, err)) throw std::runtime_error(err);
+		r["ok"] = true;
+		return r;
+	}
 	if (name == "get_nav_agent" || name == "add_nav_agent" || name == "set_nav_agent" || name == "remove_nav_agent" || name == "nav_agent_goto")
 	{
 		nlohmann::json r;

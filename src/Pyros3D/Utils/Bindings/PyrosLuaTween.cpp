@@ -7,6 +7,7 @@
 
 #include <Pyros3D/Utils/Bindings/PyrosLuaBindings.h>
 #include <Pyros3D/Utils/Tween/Tweens.h>
+#include <Pyros3D/Utils/Tween/TweenComponent.h>
 #include <Pyros3D/GameObjects/GameObject.h>
 #include <Pyros3D/Rendering/Components/UI/UIImage.h>
 #include <cmath>
@@ -178,6 +179,30 @@ namespace p3d {
 			"isActive", [](ptween::Handle &h) { return h.isActive(); },
 			"isPaused", [](ptween::Handle &h) { return h.isPaused(); },
 			"setTimeScale", [](ptween::Handle &h, f32 s) { h.setTimeScale(s); });
+
+		// A Tween component authored in the editor (obj:getComponent("Tween")
+		// gives the first): play it again, stop it, hear when it ends.
+		//   local door = obj:getComponent("Tween")
+		//   door.onComplete = function() sound:play() end
+		//   door:play()
+		lua->new_usertype<TweenComponent>("TweenComponent", sol::no_constructor,
+			sol::base_classes, sol::bases<IComponent>(),
+			"play", &TweenComponent::Play,
+			"stop", &TweenComponent::Stop,
+			"isPlaying", &TweenComponent::IsPlaying,
+			"setTo", [](TweenComponent &c, f32 x, sol::optional<f32> y, sol::optional<f32> z, sol::optional<f32> w) {
+				c.SetTo(Vec4(x, y.value_or(0.f), z.value_or(0.f), w.value_or(0.f))); },
+			"setDuration", &TweenComponent::SetDuration,
+			"setDelay", &TweenComponent::SetDelay,
+			"setEase", &TweenComponent::SetEase,
+			"setRepeat", &TweenComponent::SetRepeat,
+			"setYoyo", &TweenComponent::SetYoyo,
+			"setRelative", &TweenComponent::SetRelative,
+			"onComplete", sol::property([](TweenComponent &c, sol::object fn) {
+				if (fn.get_type() != sol::type::function) { c.SetOnComplete(std::function<void()>()); return; }
+				sol::protected_function f = fn.as<sol::protected_function>();
+				c.SetOnComplete([f]() { Report(f()); });
+			}));
 
 		sol::table t = lua->create_named_table("tween");
 

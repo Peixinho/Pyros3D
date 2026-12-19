@@ -7,6 +7,8 @@
 //       -L build -lPyrosEngine -llua5.4 -Wl,-rpath,$PWD/build
 //   /tmp/tweens
 #include <Pyros3D/Utils/Tween/Tweens.h>
+#include <Pyros3D/Utils/Tween/TweenComponent.h>
+#include <Pyros3D/Utils/Serialization/SceneSerializer.h>
 #include <Pyros3D/GameObjects/GameObject.h>
 #include <Pyros3D/Rendering/Components/UI/UIRect.h>
 #include <Pyros3D/Rendering/Components/UI/UIImage.h>
@@ -137,6 +139,67 @@ int main()
 		frame(0.05, true);
 		check(near(rect->GetOffsetMin().x, 50.f) && near(rect->GetOffsetMax().x, 100.f), "offset moves offsetMin only");
 		check(near(image->GetTint().w, 0.f), "tint fades out on UI time");
+	}
+
+	// --- the Tween component: saved, loaded, played with the game ----------
+	{
+		startClock();
+		std::shared_ptr<GameObject> go = std::make_shared<GameObject>();
+		go->SetName("Door");
+		go->SetPosition(Vec3(0.f, 1.f, 0.f));
+		std::shared_ptr<TweenComponent> tw = std::make_shared<TweenComponent>();
+		tw->SetProperty(TweenComponent::Rotation);
+		tw->SetTo(Vec4(0.f, 1.5f, 0.f, 0.f));
+		tw->SetRelative(false);
+		tw->SetDuration(0.2f);
+		tw->SetDelay(0.1f);
+		tw->SetEase("linear");
+		tw->SetRepeat(2);
+		tw->SetYoyo(true);
+		tw->SetRealTime(true);
+		go->Add(std::static_pointer_cast<IComponent>(tw));
+		std::shared_ptr<TweenComponent> bob = std::make_shared<TweenComponent>();     // the defaults
+		go->Add(std::static_pointer_cast<IComponent>(bob));
+
+		const std::string text = SceneSerializer::SerializeSubtree(go.get(), "/tmp/scene.json");
+		check(text.find("\"Tween\"") != std::string::npos && text.find("\"rotation\"") != std::string::npos, "saved");
+		std::shared_ptr<GameObject> back = SceneSerializer::DeserializeSubtree(text, "/tmp/scene.json");
+		std::vector<TweenComponent*> loaded;
+		if (back)
+			for (size_t i = 0; i < back->GetComponents().size(); i++)
+				if (back->GetComponents()[i]->GetComponentType() == ComponentType::Tween)
+					loaded.push_back(static_cast<TweenComponent*>(back->GetComponents()[i].get()));
+		check(loaded.size() == 2, "both Tweens come back, in order");
+		if (loaded.size() == 2)
+		{
+			const TweenComponent* l = loaded[0];
+			check(l->GetProperty() == TweenComponent::Rotation && near(l->GetTo().y, 1.5f) && !l->GetRelative()
+				&& near(l->GetDuration(), 0.2f) && near(l->GetDelay(), 0.1f) && l->GetEase() == "linear"
+				&& l->GetRepeat() == 2 && l->GetYoyo() && l->GetPlayOnStart() && l->GetRealTime(), "every setting survives");
+			check(loaded[1]->GetProperty() == TweenComponent::Position && loaded[1]->GetRelative(), "defaults survive");
+		}
+
+		// Not before the game runs; then on the first update, from where it is.
+		tw->Update(0.0);
+		frame(0.1);
+		check(!tw->IsPlaying(), "waits for the game");
+		tw->SetRunning(true);
+		tw->Update(0.0);
+		check(tw->IsPlaying(), "plays once running");
+		frame(0.1); frame(0.1);
+		check(near(go->GetRotation().y, 0.75f), "after its delay, half way", str(go->GetRotation()));
+		frame(0.1);
+		check(near(go->GetRotation().y, 1.5f), "to its value", str(go->GetRotation()));
+		bool ended = false;
+		tw->SetOnComplete([&]() { ended = true; });      // set after it started: still heard
+		frame(0.1); frame(0.1); frame(0.1); frame(0.1);
+		check(ended && !tw->IsPlaying() && near(go->GetRotation().y, 1.5f), "repeats there and back, then ends", str(go->GetRotation()));
+		tw->Play();
+		std::shared_ptr<IComponent> keep = tw;
+		go->Remove(keep);                                   // removed mid-tween
+		keep.reset(); tw.reset();
+		frame(0.1); frame(0.1);
+		check(Tweens::UI().empty(), "a removed component's tween stops");
 	}
 
 #ifdef LUA_BINDINGS

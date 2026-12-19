@@ -81,6 +81,7 @@ set(EDITOR_SOURCE
 	${CMAKE_CURRENT_SOURCE_DIR}/src/editor/SceneEditorCloth.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/src/editor/SceneEditorReflectionProbe.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/src/editor/SceneEditorNav.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/src/editor/SceneEditorTween.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/src/editor/AnimatorDocument.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/src/editor/AnimatorPreview.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/src/editor/UI/AnimatorEditor.cpp
