@@ -110,6 +110,24 @@ namespace p3d {
 		// the mesh of the model itself it stands for. It is drawn only while that
 		// one is switched on (a part hidden on the model is hidden at every level).
 		RenderingMesh* standsFor = NULL;
+		// (a further level's own simplified geometry, while its Geometry is the model's own - a transparent mesh keeps its shape)
+		IGeometry* simplifiedGeometry = NULL;
+		// A further level's mesh as its model's own is now: switched off with it (a part a script hides - a car's cracked-glass
+		// overlay, a model's own driver - was drawn again at every further level: a car's windscreen a milky white from 20 m,
+		// its driver hidden behind it), the same material (a script may have given the model's mesh another since - the
+		// rain's on a car's glass), and, seen through, the model's own shape (a simplified pane is a few triangles folded
+		// through the ones behind it, and glass reflects every fold; few triangles: nothing to gain). The renderer calls it on
+		// each such mesh it draws
+		void FollowStandsFor()
+		{
+			RenderingMesh* like = standsFor;
+			if (!like || !like->Geometry) return;
+			Active = like->Active;
+			if (like->Material && Material != like->Material) Material = like->Material;
+			if (!simplifiedGeometry) simplifiedGeometry = Geometry;
+			IGeometry* want = (Material && Material->IsTransparent()) ? like->Geometry : simplifiedGeometry;
+			if (Geometry != want) Geometry = want;
+		}
 		// (the record of how a renderer draws it, kept on it by the renderer that last listed it - SceneRenderer: found
 		// without a lookup. Tens of thousands of meshes looked up in a table every frame was a millisecond on its own)
 		void* drawRecordOwner = NULL; void* drawRecord = NULL; uint32 drawRecordGeneration = 0;

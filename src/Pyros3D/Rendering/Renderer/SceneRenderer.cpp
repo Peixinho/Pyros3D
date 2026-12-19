@@ -5202,8 +5202,9 @@ namespace p3d {
 					continue;
 				}
 				// (the coming level keeps the dither's pixels below t, the going one the rest: complementary, one surface)
-				if (pk.meshes) for (RenderingMesh* m : *pk.meshes) { chosen.push_back(m); if (pk.crossfade) lodFades[m] = -std::max(pk.t, 0.001f); }
-				if (pk.fromMeshes) for (RenderingMesh* m : *pk.fromMeshes) { chosen.push_back(m); lodFades[m] = std::max(pk.t, 0.001f); }
+				// (a further level's mesh as its model's own is now - RenderingMesh::FollowStandsFor: its glass's shape, its material)
+				if (pk.meshes) for (RenderingMesh* m : *pk.meshes) { if (m->standsFor) m->FollowStandsFor(); chosen.push_back(m); if (pk.crossfade) lodFades[m] = -std::max(pk.t, 0.001f); }
+				if (pk.fromMeshes) for (RenderingMesh* m : *pk.fromMeshes) { if (m->standsFor) m->FollowStandsFor(); chosen.push_back(m); lodFades[m] = std::max(pk.t, 0.001f); }
 			}
 		}
 		FrameProfiler::Instance().End();
