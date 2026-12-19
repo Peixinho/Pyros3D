@@ -270,6 +270,7 @@ private:
 	// and spent once.
 	void OnMouseWheel(Event::Input::Info e);
 	f32 wheelDelta;
+	f32 scriptWheel = 0.f;     // the wheel's turns since a script last asked (getMouseWheel) - the UI's scrolling has its own
 	// Edge detection for menu navigation - see DispatchUIInput.
 	// One per entry in DispatchUIInput's key table - keys are edge-
 	// triggered, or a held one would repeat at the polling rate.

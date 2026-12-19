@@ -448,6 +448,9 @@ end
 	// there is no ImGui in a player build to keep in sync.
 	lua.set_function("setMouseCaptured", [this](bool captured) { SetPointerCaptured(captured); });
 	lua.set_function("isMouseCaptured", [this]() { return mouseCaptured; });
+	// getMouseWheel(): how far the mouse's wheel turned since this was last asked (+ away from the user, notches; ask once
+	// a frame) - for a menu of the script's own to scroll; the UI's scroll views get it as well
+	lua.set_function("getMouseWheel", [this]() { const f32 w = scriptWheel; scriptWheel = 0.f; return w; });
 	// setMouseWarpMode(true): the held pointer read from its own movement, put back in the middle (false: SDL's raw
 	// input). Takes effect at the next capture. mouseInfo(): how the mouse is read now, for a report
 	lua.set_function("setMouseWarpMode", [this](bool on) { mouseWarpMode = on; });
@@ -2053,6 +2056,7 @@ void PyrosPlayer::OnTextTyped(const char* utf8)
 void PyrosPlayer::OnMouseWheel(Event::Input::Info e)
 {
 	wheelDelta += (f32)e.Value;
+	scriptWheel += (f32)e.Value;
 }
 
 void PyrosPlayer::DispatchUIClick(GameObject* clicked)
