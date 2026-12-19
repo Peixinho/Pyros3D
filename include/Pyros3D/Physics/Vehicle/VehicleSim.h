@@ -185,6 +185,9 @@ namespace p3d {
 		f32 tcFloor = 0.25f;           // the least of the throttle traction control leaves
 		f32 tcCutRate = 12.f;          // its cut, per second
 		f32 tcRecoverRate = 6.f;       // its recovery, per second
+		bool tcCombined = true;        // watch the driven tyres' combined slip (along and across), not only their wheelspin
+		f32 tcHold = 0.75f;            // x its limit: between this and the limit the cut is held, not given back
+		f32 tcSmooth = 0.04f;          // s: the slip it watches steadied over this
 		f32 ffbFullTorque = 900.f;     // N m at the kingpins (both) that is full force feedback
 		f32 ffbRoadFeel = 0.10f;       // force feedback share per m/s of the front wheels' differing bump speed (kerbs, ripples)
 		f32 ffbRumbleMaxHz = 25.f;     // the surfaces' rumble no faster than this (the force is sent once a frame)
@@ -335,6 +338,7 @@ namespace p3d {
 		bool shiftingDown = false;
 		bool limiterCut = false;
 		f32 tcFactor = 1.f;
+		f32 tcSlip = 0.f;          // the slip traction control watches, steadied (tcSmooth)
 		f32 clutchEngage = 0.f;
 
 		Vec3 lastVelocity;

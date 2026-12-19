@@ -873,7 +873,7 @@ namespace p3d {
 			ReadNum(t, "brakeBias", c.brakeBias); ReadInt(t, "absLevel", c.absLevel); ReadInt(t, "tcLevel", c.tcLevel);
 			ReadNum(t, "tcLowSpeed", c.tcLowSpeed); ReadNum(t, "tcFloor", c.tcFloor); ReadNum(t, "tcCutRate", c.tcCutRate); ReadNum(t, "tcRecoverRate", c.tcRecoverRate);
 			ReadNum(t, "brakeRise", c.brakeRise); ReadNum(t, "absMinFactor", c.absMinFactor); ReadNum(t, "absResponse", c.absResponse); ReadNum(t, "absHigh", c.absHigh); ReadNum(t, "absLow", c.absLow); ReadNum(t, "absDump", c.absDump); ReadNum(t, "absApply", c.absApply);
-			ReadBool(t, "absCycle", c.absCycle);
+			ReadBool(t, "absCycle", c.absCycle); ReadBool(t, "tcCombined", c.tcCombined); ReadNum(t, "tcHold", c.tcHold); ReadNum(t, "tcSmooth", c.tcSmooth);
 			ReadNum(t, "absSlipBase", c.absSlipBase); ReadNum(t, "absSlipPerLevel", c.absSlipPerLevel);
 			ReadNum(t, "absMinSpeed", c.absMinSpeed);
 			ReadNum(t, "ffbFullTorque", c.ffbFullTorque); ReadNum(t, "ffbRoadFeel", c.ffbRoadFeel); ReadNum(t, "ffbRumbleMaxHz", c.ffbRumbleMaxHz); ReadInt(t, "substeps", c.substeps);

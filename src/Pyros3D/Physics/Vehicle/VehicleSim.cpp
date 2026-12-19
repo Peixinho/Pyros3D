@@ -156,7 +156,7 @@ namespace p3d {
 		engineOmega = RpmToRadPerSec(cfg.engine.idleRpm);
 		engineRunning = true;
 		shiftTimer = 0.f;
-		tcFactor = 1.f;
+		tcFactor = 1.f; tcSlip = 0.f;
 		hasLastVelocity = false;
 		ffbSmoothed = 0.f;
 	}
@@ -368,7 +368,14 @@ namespace p3d {
 			// little past the peak, 1.2 times, to the car's own floor at its own rate. They were 1.82 to 1.1 times, the
 			// same floor and rate for all: "even on low TC it cuts too much")
 			const f32 lv = (f32)(std::min(std::max(tcLevelNow, 1), 10) - 1) / 9.f;     // (0 at level 1, 1 at 10)
-			const f32 limit = Tyre(dl).peakSlipRatio * (3.4f - 2.2f * lv);
+			const auto &ty = Tyre(dl);
+			// (what it watches: the driven tyres' whole slip - along and across, as the tyre model reads it (rho: 1 is the
+			// grip's peak) - not only the wheelspin along. In a corner the tyre's grip is mostly used across, and power past
+			// what is left slid the rear with the wheelspin alone far under the limit: TC 3 never came on through a slow
+			// corner's exit in the wet, the car spun as with none - "the car can slide anyway even in a higher tc value".
+			// Only while the wheel is driven - a little spin at least: a slide without power is not the throttle's)
+			// (level 1 lets the tyres a long way past their peak - 2.2 times - level 10 a hair past it, 1.05)
+			const f32 limit = cfg.tcCombined ? (2.2f - 1.15f * lv) : ty.peakSlipRatio * (3.4f - 2.2f * lv);
 			const f32 levelFloor = std::max(cfg.tcFloor, 0.45f - (0.45f - cfg.tcFloor) * lv);
 			const f32 levelCut = cfg.tcCutRate * (0.35f + 0.65f * lv);
 			// (the slip ratio read as the wheels' slip speed over 8 m/s below that: off the line it is huge for a little
@@ -378,18 +385,50 @@ namespace p3d {
 			// the control never saw it, and reverse spun at the limiter on any level: "on reverse makes more smoke than on
 			// first without tc")
 			const f32 drive = gear < 0 ? -1.f : 1.f;
-			const f32 slip = std::max(dl.contact ? drive * dl.sx : 0.f, dr.contact ? drive * dr.sx : 0.f) * lowK;
+			const f32 tanPeak = tanf(std::max(0.02f, ty.peakSlipAngle));
+			auto measure = [&](const Wheel &w) -> f32 {
+				if (!w.contact) return 0.f;
+				const f32 nx = drive * w.sx / std::max(1e-3f, ty.peakSlipRatio) * lowK;
+				if (!cfg.tcCombined) return drive * w.sx * lowK;
+				if (nx < 0.3f) return 0.f;
+				const f32 ny = w.sy / tanPeak;
+				return sqrtf(nx * nx + ny * ny);
+			};
+			// (steadied over a few hundredths: read raw, the tyre's slip answered each cut within a frame and overshot - the
+			// control chased it, the throttle 0.43 - 0.65 - 0.43 fifteen times a second at level 10)
+			const f32 rawSlip = std::max(measure(dl), measure(dr));
+			tcSlip += (rawSlip - tcSlip) * (cfg.tcSmooth > 0.f ? (1.f - expf(-dt / cfg.tcSmooth)) : 1.f);
+			const f32 slip = cfg.tcCombined ? tcSlip : rawSlip;
 			// (cut by how far past the limit: a wheel a little over it a little, one spinning away at the full rate - cut at
 			// the full rate for any slip past it, the car off a wet line had next to no power, again and again: "TC very
 			// noticeable on start, the car has real problems to accelerate")
-			if (slip > limit && fabsf(speed) > 1.f)
+			// (and held, not given straight back, while the slip is still near the limit - 85 % of it: cut, given back,
+			// cut again, the throttle hunted 0.6 - 0.9 - 0.6 - 1 in half a second, the power coming and going under the
+			// driver - "it seems to lock for a bit". Given back more gently the higher the level)
+			if (!cfg.tcCombined)
 			{
-				const f32 over = Clamp((slip - limit) / std::max(0.5f * limit, 1e-3f), 0.15f, 1.f);
-				tcFactor = std::max(levelFloor, tcFactor - dt * levelCut * over); tcActive = true;
+				if (slip > limit && fabsf(speed) > 1.f)
+				{
+					const f32 over = Clamp((slip - limit) / std::max(0.5f * limit, 1e-3f), 0.15f, 1.f);
+					tcFactor = std::max(levelFloor, tcFactor - dt * levelCut * over); tcActive = true;
+				}
+				else tcFactor = std::min(1.f, tcFactor + dt * cfg.tcRecoverRate);
 			}
-			else tcFactor = std::min(1.f, tcFactor + dt * cfg.tcRecoverRate);
+			else
+			{
+				// (the throttle it leaves set by how far past the limit the tyres are - all of it under tcHold of the limit,
+				// the level's floor at 1.6 times it - and the cut moving to that at the cut rate, given back at the recovery
+				// rate. Cut and given back by rates alone, it was an integrator chasing a tyre that answers within a frame: the
+				// throttle hunted 0.4 - 0.7 five to fifteen times a second, "it seems to lock for a bit". This way it settles
+				// on a throttle that holds the slip there)
+				const f32 lo = limit * cfg.tcHold, hi = limit * 1.6f;
+				const f32 target = fabsf(speed) > 1.f ? 1.f - (1.f - levelFloor) * Clamp((slip - lo) / std::max(1e-3f, hi - lo), 0.f, 1.f) : 1.f;
+				if (target < tcFactor) tcFactor = std::max(target, tcFactor - dt * levelCut);
+				else tcFactor = std::min(target, tcFactor + dt * cfg.tcRecoverRate * (1.f - 0.5f * lv));
+				tcActive = tcFactor < 0.98f;
+			}
 		}
-		else tcFactor = 1.f;
+		else { tcFactor = 1.f; tcSlip = 0.f; }
 		if (inThrottle > 0.f) throttle = std::min(throttle, std::max(throttle * tcFactor, 0.f));
 		if (!ignition || !engineRunning) throttle = 0.f;
 
