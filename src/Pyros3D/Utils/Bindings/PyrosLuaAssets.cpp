@@ -653,6 +653,9 @@ namespace p3d {
 					[](const ParticleSystemDesc &desc) { return std::make_shared<ParticleSystem>(desc); }
 				),
 				"update", &ParticleSystem::Update,
+				// ParticleSystem.setAllPaused(true): every system stopped where it is (a pause menu, a replay on one frame)
+				"setAllPaused", &ParticleSystem::SetAllPaused,
+				"allPaused", &ParticleSystem::AllPaused,
 				"play", &ParticleSystem::Play,
 				"stop", &ParticleSystem::Stop,
 				"clear", &ParticleSystem::Clear,

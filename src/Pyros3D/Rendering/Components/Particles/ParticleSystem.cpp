@@ -408,13 +408,22 @@ namespace p3d {
 		liveCount++;
 	}
 
-	void ParticleSystem::Update(const f64 time)
+	bool ParticleSystem::allPaused = false;
+	void ParticleSystem::SetAllPaused(const bool on) { allPaused = on; }
+	bool ParticleSystem::AllPaused() { return allPaused; }
+
+	void ParticleSystem::Update(const f64 wallTime)
 	{
-		f32 dt = hasUpdatedOnce ? (f32)(time - lastUpdateTime) : 0.0f;
+		f32 dt = hasUpdatedOnce ? (f32)(wallTime - lastUpdateTime) : 0.0f;
 		if (dt < 0.0f) dt = 0.0f;
 		if (dt > 0.1f) dt = 0.1f; // clamp - avoid a spawn/integration burst after a stall
-		lastUpdateTime = time;
+		lastUpdateTime = wallTime;
 		hasUpdatedOnce = true;
+		// (the system's own clock: the wall clock's steps, none while paused - SetAllPaused. Every particle's birth and
+		// age are on it, so a paused system stands still, nothing let out, nothing aging, and goes on from there)
+		if (allPaused) dt = 0.0f;
+		ownTime += dt;
+		const f64 time = ownTime;
 		if (SimulatedOnGPU()) { UpdateGPU(time, dt); return; }
 		// (back from the GPU, or a 2D world asked for after it: its particles kept here again)
 		if (cpuState.size() != desc.maxParticles) { cpuState.assign(desc.maxParticles, ParticleCPU()); gpuState.assign(desc.maxParticles, ParticleGPU()); liveCount = 0; }

@@ -58,6 +58,7 @@
 #include <mutex>
 #include <atomic>
 #include <deque>
+#include <Pyros3D/Rendering/Components/Particles/ParticleSystem.h>
 #define PL_MPEG_IMPLEMENTATION
 #include "../../Ext/pl_mpeg/pl_mpeg.h"
 #ifdef EMSCRIPTEN
@@ -74,6 +75,8 @@ namespace p3d {
 		// (and what was easing or waiting: it was easing things that are gone)
 		sol::protected_function clearTweens = (*lua)["tween"]["clear"];
 		if (clearTweens.valid()) clearTweens();
+		// (and particles stopped by a script - a pause menu's: the next scene's run)
+		ParticleSystem::SetAllPaused(false);
 	}
 
 	// PYROS_LUA_PROFILE=1: where the scripts' time goes. Every call a script

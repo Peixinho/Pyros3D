@@ -170,6 +170,10 @@ namespace p3d {
 		// Register()/Unregister() are already fully handled by the
 		// inherited RenderingComponent implementation.
 		virtual void Update(const f64 time);
+		// Every particle system stopped where it is, or going on: none let out, moved or aged while paused (a pause
+		// menu over the world, a replay stopped on a frame). The UI and the scripts go on. Off again on a new scene
+		static void SetAllPaused(const bool on);
+		static bool AllPaused();
 
 		void Play();
 		// Stops new emission; particles already alive finish their
@@ -311,6 +315,8 @@ namespace p3d {
 
 		Vec3 lastOrigin; bool hasLastOrigin = false; f32 spawnBack = 0.f, spawnDt = 0.f;
 		f64 lastUpdateTime;
+		f64 ownTime = 0.0;                 // (the clock its particles live on: stopped while every system is paused)
+		static bool allPaused;
 		bool hasUpdatedOnce;
 		bool playing;
 		// Play() on a one-shot emitter defers its burst to the next Update()
