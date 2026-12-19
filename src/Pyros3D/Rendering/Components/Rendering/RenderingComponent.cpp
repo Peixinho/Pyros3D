@@ -311,6 +311,10 @@ namespace p3d {
 				m->BoneOffsetMatrix = renderable->Geometries[i]->BoneOffsetMatrix;
 			}
 			RenderingMesh* like = own[std::min((size_t)i, own.size() - 1)];
+			// (what is seen through keeps its own shape: a simplified pane is a few triangles folded through the ones behind
+			// it, and glass reflects every fold - a car's windscreen went a milky blue from 20 m, its driver hidden. It is
+			// few triangles: nothing to gain)
+			if (like->Material && like->Material->IsTransparent() && own.size() == renderable->Geometries.size()) m->Geometry = like->Geometry;
 			m->standsFor = like;
 			m->Material = like->Material;
 			m->CullingGeometry = like->CullingGeometry;
