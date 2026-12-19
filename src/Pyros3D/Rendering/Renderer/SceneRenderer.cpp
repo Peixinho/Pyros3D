@@ -4814,9 +4814,12 @@ namespace p3d {
 
 	bool SceneRenderer::CheckSurface(const std::string &source, std::string &error)
 	{
-#if defined(PYROS_RENDERER_WGSL)
+#if defined(PYROS_RENDERER_WGSL) || !defined(PYROS_RENDERER_GLSLANG)
+		// (a build without glslang - the browser's, or a native one built without it - compiles none: its surfaces
+		// come from the cache, so there is nothing here to check them with)
+		(void)source;
 		error.clear();
-		return true;     // (a browser build compiles none: its surfaces come from the cache)
+		return true;
 #else
 		std::vector<std::pair<std::string, bool> > params; std::vector<std::string> textures;
 		std::string fragment, vertex[3];
