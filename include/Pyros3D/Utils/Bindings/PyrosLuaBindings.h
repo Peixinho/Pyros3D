@@ -29,6 +29,7 @@ namespace p3d {
 	void RegisterLuaAssets(sol::state* lua);
 	void RegisterLuaAudio(sol::state* lua);
 	void RegisterLuaMisc(sol::state* lua);
+	void RegisterLuaTween(sol::state* lua);     // (from RegisterLuaMisc)
 
 	// Garbage collection where a frame can afford it. Left to itself Lua
 	// collects whenever enough has been allocated - in the middle of whatever

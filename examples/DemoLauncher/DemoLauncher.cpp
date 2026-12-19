@@ -11,6 +11,7 @@
 #endif
 #include "DemoLauncher.h"
 #include <Pyros3D/Core/Math/Random.h>
+#include <Pyros3D/Utils/Tween/Tweens.h>
 #include <Pyros3D/Utils/Bindings/PyrosLuaBindings.h>
 #include <Pyros3D/Rendering/Renderer/SceneView.h>
 #include "imgui_internal.h"   // DockBuilder* - see Math.h on why order used to matter
@@ -439,6 +440,7 @@ void DemoLauncher::LoadManifest()
 void DemoLauncher::SwitchDemo(int index)
 {
 	if (index < 0 || index >= (int)demos.size()) return;
+	Tweens::Clear();             // (the last demo's)
 	renderer->ForgetScene();     // (its caches are keyed on the scene's objects' addresses)
 
 	for (const std::shared_ptr<GameObject> &go : currentAssets.gameObjects)
@@ -587,6 +589,8 @@ void DemoLauncher::Update()
 		PYROS_PROFILE_SCOPE("Demo.LuaGC");
 		p3d::LuaCollectWithinBudget(&lua, 1.0);
 	}
+	// The tweens (Tweens.h), on this frame's time, as the player runs them.
+	Tweens::Update(time);
 
 	{
 		PYROS_PROFILE_SCOPE("Demo.Draw");
@@ -800,6 +804,7 @@ void DemoLauncher::DrawUI()
 void DemoLauncher::Shutdown()
 {
 	ShutdownImGui();
+	Tweens::Clear();
 
 	for (const std::shared_ptr<GameObject> &go : currentAssets.gameObjects)
 	{

@@ -41,6 +41,7 @@
 #include <Pyros3D/Utils/Mouse3D/Mouse3D.h>
 #include "UIDispatch.h"
 #include "UI/EasingPreview.h"
+#include <Pyros3D/Utils/Tween/Tweens.h>
 #include "SceneCommands.h"
 #include "AssetCommands.h"
 #include "UndoValueEdit.h"
@@ -5724,7 +5725,16 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 				PYROS_PROFILE_SCOPE("Editor.LuaGC");
 				p3d::LuaCollectWithinBudget(sharedLua, 1.0);
 			}
+			// the tweens the scripts (and Tween components) run, as the
+			// player runs them: after the scripts, before the settle
+			Tweens::Update(time);
 			// what the scripts have just moved is drawn where they put it
+			scene->SettleTransforms();
+		}
+#else
+		if (playMode)
+		{
+			Tweens::Update(time);
 			scene->SettleTransforms();
 		}
 #endif
@@ -7059,6 +7069,9 @@ static void FlipRGBA8Vertically(std::vector<unsigned char>& rgba, uint32 w, uint
 		if (scene) scene->SetTerrainHorizon(std::shared_ptr<p3d::TerrainHorizon>());
 		// (what a game set for every view goes back to the engine's defaults)
 		RenderGlobals::Reset();
+		// (every tween was the game's; none carries on into edit mode, and
+		// the next play starts the clock afresh)
+		Tweens::Clear();
 #ifdef LUA_BINDINGS
 		if (sharedLua) p3d::LuaClearTasks(sharedLua);
 		LuaComponent::SetUpdatesEnabled(false);

@@ -330,6 +330,11 @@ jobs:
           c++ $CF -DLUA_BINDINGS -DPYROS_NETWORKING -I /usr/include/lua5.4 -I src/Pyros3D/Ext/box3d/include \
             tools/tests/lua_network.cpp -o /tmp/lua_network $LD -llua5.4
           /tmp/lua_network
+          # The tweens (Utils/Tween/Tweens.h): game and UI clocks, tweens
+          # bound to objects that die mid-flight, and the scripts' `tween`.
+          c++ $CF -DLUA_BINDINGS -I /usr/include/lua5.4 -I src/Pyros3D/Ext/box3d/include \
+            tools/tests/tweens.cpp -o /tmp/tweens $LD -llua5.4
+          /tmp/tweens
 
       - name: Package
         run: |
