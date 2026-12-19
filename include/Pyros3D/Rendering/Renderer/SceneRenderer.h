@@ -312,6 +312,11 @@ namespace p3d {
 		// lights again into its own map each frame: a circuit's 98 floodlights took the whole atlas - 63 maps a frame, most
 		// of them of lamps kilometres away - and a night race ran at 35 frames a second on an RTX 5090)
 		void SetLocalShadowLimit(const f32 reach, const uint32 most) { localShadowReach = reach; localShadowMost = most; }
+		// The sun's shadows for this view alone, no further than this (m) - 0: as far as the light casts them; under 0: none.
+		// A small view - a mirror, a monitor - drew its own four cascades over the light's whole reach, every caster out to it
+		// again: as much as the frame's own view. Not taken from the renderer a view follows
+		void SetSunShadowReach(const f32 reach) { sunShadowReach = reach; }
+		f32 sunShadowReach = 0.f;
 		f32 localShadowReach = 1e9f; uint32 localShadowMost = 1024;
 		void SetRayTracedReflections(const bool on) { if (on != rtReflectionsOn) { rtReflectionsOn = on; targetWidth = 0; } }
 		bool GetRayTracedReflections() const { return rtReflectionsOn; }

@@ -2576,12 +2576,12 @@ namespace p3d {
 				if (c && c->GetComponentType() == ComponentType::DirectionalLight) { sun = static_cast<DirectionalLight*>(c); break; }
 		const Vec3 forward = (view.cameraWorld * Vec4(0.f, 0.f, -1.f, 0.f)).xyz().normalize();
 		sd.cameraForward[0] = forward.x; sd.cameraForward[1] = forward.y; sd.cameraForward[2] = forward.z;
-		if (sun && sun->IsCastingShadows() && sun->GetOwner())
+		if (sun && sun->IsCastingShadows() && sun->GetOwner() && sunShadowReach >= 0.f)
 		{
 			Vec3 toLight;
 			sun->GetLightRadianceNow(&toLight);
 			const Vec3 l = toLight.normalize() * -1.f;                       // (the way the light goes)
-			const f32 shadowDistance = std::min(std::max(sun->GetShadowFar(), 10.f), 1000.f);
+			const f32 shadowDistance = std::min(std::min(std::max(sun->GetShadowFar(), 10.f), 1000.f), sunShadowReach > 0.f ? std::max(sunShadowReach, 10.f) : 1e9f);
 			lastSunShadowFar = shadowDistance; lastSunGoes = l;
 			// (a shadow falls at most this many of its caster's sizes beyond it: the sun's slant - long when it is low)
 			shadowStretch = std::sqrt(std::max(0.f, 1.f - l.y * l.y)) / std::max(std::fabs(l.y), 0.15f);

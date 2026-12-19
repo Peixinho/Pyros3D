@@ -579,6 +579,8 @@ namespace p3d {
 			},
 			"setAutoExposure", [](SceneView &v, bool on, sol::optional<f32> ev) { v.SetFollow(nullptr); v.Renderer().SetAutoExposure(on, ev.value_or(0.f)); },
 			"setTemporalAA", [](SceneView &v, bool on) { v.Renderer().SetTemporalAA(on); },
+			// (the sun's shadows in this view no further than m metres; 0 as far as the light casts them, under 0 none)
+			"setSunShadowReach", [](SceneView &v, f32 m) { v.Renderer().SetSunShadowReach(m); },
 			// (renderer:prepareMeshes(scene, ms): the scene's two-sided meshes worked out ahead, for every view - how many are left)
 			"prepareMeshes", [](SceneView &, SceneGraph* scene, sol::optional<f64> ms) { return (int)SceneRenderer::PrepareMeshes(scene, ms.value_or(4.0)); },
 			"setTransparentBackground", [](SceneView &v, bool on) { v.SetTransparentBackground(on); },
