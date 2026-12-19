@@ -13,6 +13,7 @@ namespace p3d {
 
 	// (file statics, not members: MSVC will not have them declared in an exported class)
 	static f32 mouseDX = 0.f;
+	static uint64 mouseMotions = 0;
 	static f32 mouseDY = 0.f;
 	uint32 InputManager::mouseX = 0;
 	uint32 InputManager::mouseY = 0;
@@ -192,8 +193,10 @@ namespace p3d {
 	void InputManager::AddMouseDelta(const f32 dx, const f32 dy)
 	{
 		mouseDX += dx;
+		mouseMotions++;
 		mouseDY += dy;
 	}
+	uint64 InputManager::MouseMotionCount() { return mouseMotions; }
 	Vec2 InputManager::ConsumeMouseDelta()
 	{
 		const Vec2 d(mouseDX, mouseDY);

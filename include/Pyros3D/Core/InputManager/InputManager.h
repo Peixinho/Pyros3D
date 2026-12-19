@@ -332,6 +332,9 @@ namespace p3d {
 		// counts the same motion more than once when several motion events
 		// arrive in one frame - which is every frame, with a 1000 Hz+ mouse.
 		static Vec2 ConsumeMouseDelta();
+		// How many movements of the mouse have come since the program began (each motion event the window had, while
+		// the pointer is held or not) - to tell "the mouse sends nothing" from "nothing reads it"
+		static uint64 MouseMotionCount();
 		// Whether a key is held at this moment (pressed and not yet released):
 		// for whatever starts listening after the press - a control handed
 		// back to a character whose key never came up.

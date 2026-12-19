@@ -322,6 +322,17 @@ private:
 	// The game holds the pointer (setMouseCaptured): kept here, not asked of SDL - a phone has no
 	// relative mouse mode to ask. It is also when the on-screen controls are live (TouchControls).
 	bool mouseCaptured = false;
+	// How the held pointer reads the mouse: SDL's raw input (false), or the pointer's own movement put back in the
+	// middle each time (true - SDL_HINT_MOUSE_RELATIVE_MODE_WARP). The default on Windows is the second: there raw
+	// input gave a racing game two movements in 20 s of a mouse moved (2026-12-19); setMouseWarpMode() from a script
+	bool mouseWarpMode =
+#if defined(_WIN32)
+		true;
+#else
+		false;
+#endif
+	int mouseRelativeResult = 0;          // what SDL_SetRelativeMouseMode answered last (0: done)
+	std::string mouseRelativeError;
 	void SetPointerCaptured(const bool captured);
 };
 

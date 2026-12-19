@@ -257,8 +257,14 @@ void PyrosPlayer::SetPointerCaptured(const bool captured)
 	mouseCaptured = captured;
 	if (captured)
 	{
+		// (the window's waiting messages handled first: relative mode turned on with some still queued is known to leave
+		// Windows' raw input dead - and the way it reads the mouse chosen before it starts)
+		SDL_PumpEvents();
+		SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_MODE_WARP, mouseWarpMode ? "1" : "0");
 		SDL_WarpMouseInWindow(GetSDLWindow(), (int)(Width / 2), (int)(Height / 2));
-		SDL_SetRelativeMouseMode(SDL_TRUE);
+		mouseRelativeResult = SDL_SetRelativeMouseMode(SDL_TRUE);
+		mouseRelativeError = mouseRelativeResult != 0 ? std::string(SDL_GetError()) : std::string();
+		if (mouseRelativeResult != 0) echo("WARNING: the pointer could not be held (SDL_SetRelativeMouseMode: " + mouseRelativeError + ")");
 		SDL_ShowCursor(SDL_DISABLE);
 	}
 	else
@@ -442,6 +448,23 @@ end
 	// there is no ImGui in a player build to keep in sync.
 	lua.set_function("setMouseCaptured", [this](bool captured) { SetPointerCaptured(captured); });
 	lua.set_function("isMouseCaptured", [this]() { return mouseCaptured; });
+	// setMouseWarpMode(true): the held pointer read from its own movement, put back in the middle (false: SDL's raw
+	// input). Takes effect at the next capture. mouseInfo(): how the mouse is read now, for a report
+	lua.set_function("setMouseWarpMode", [this](bool on) { mouseWarpMode = on; });
+	lua.set_function("mouseInfo", [this](sol::this_state s) {
+		sol::state_view L(s);
+		sol::table t = L.create_table();
+		t["captured"] = mouseCaptured;
+		t["relative"] = SDL_GetRelativeMouseMode() == SDL_TRUE;
+		t["warpMode"] = mouseWarpMode;
+		t["relativeResult"] = mouseRelativeResult;
+		t["relativeError"] = mouseRelativeError;
+		t["motions"] = (double)InputManager::MouseMotionCount();
+		t["focus"] = SDL_GetMouseFocus() == GetSDLWindow();
+		t["keyFocus"] = SDL_GetKeyboardFocus() == GetSDLWindow();
+		t["sdl"] = [] { SDL_version v; SDL_GetVersion(&v); return std::to_string(v.major) + "." + std::to_string(v.minor) + "." + std::to_string(v.patch); }();
+		return t;
+	});
 	// The on-screen controls of a touch screen (TouchControls): a game's options can offer to move them.
 	//   touchControls.edit(true)    drag them about, pinch to size; Done keeps it
 	//   touchControls.reset()       the game's layout again
