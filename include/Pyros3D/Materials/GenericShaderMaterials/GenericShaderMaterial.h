@@ -58,7 +58,10 @@ namespace p3d
 		// texture holding a grid over the object in its own frame, and in its last row how it looks (what is under, the
 		// marks' colour, the scratches' way...): surface.frag, Wear, has the layout. Read in the height map's place: a worn
 		// surface has no parallax. Not cloned - each object its own.
-		void SetWearMap(const std::shared_ptr<Texture> &wear) { WearMap = wear; }
+		// (glass: a lamp's, a lens - it is not dented and scratched by the map, it breaks where the map's corners say:
+		// surface.frag BreakGlass)
+		void SetWearMap(const std::shared_ptr<Texture> &wear, const bool glass = false) { WearMap = wear; WearGlass = glass; }
+		bool IsWearGlass() const { return WearGlass; }
 		Texture* GetWearMap() const { return WearMap.get(); }
 		const uint32 &GetGrain() const { return Grain; }
 		// Packed ORM-style texture: G channel = roughness, B channel = metalness
@@ -239,7 +242,7 @@ namespace p3d
 		f32 Metallic, Roughness;
 		f32 Clearcoat = 0.f;
 		uint32 Grain = 0;
-		std::shared_ptr<Texture> WearMap;
+		std::shared_ptr<Texture> WearMap; bool WearGlass = false;
 		// See SetSSREnabled()'s comment - stored as 0.0 (off) or 0.5..1.0 (on, and how strongly:
 		// SetSSRStrength), same float-in-the-UBO convention as everything else in it.
 		f32 SSREnabled;

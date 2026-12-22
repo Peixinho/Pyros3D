@@ -3574,7 +3574,7 @@ namespace p3d {
 		}
 		dd.surface[2] = 0.5f * gm->GetSpecularFactor();     // (surface.frag: f0 = 0.08 x this - the usual 4 %, scaled)
 		// (w: 1 with a normal map, twice its clear coat in hundredths over that, and its grain in 512s - the DrawData is full)
-		dd.surface[3] = (gm->GetNormalMap() ? 1.f : 0.f) + 2.f * std::floor(gm->GetClearcoat() * 100.f + 0.5f) + 512.f * (f32)gm->GetGrain() + (gm->GetWearMap() ? 2048.f : 0.f);     // (and 2048 worn: its wear map in the height map's place)
+		dd.surface[3] = (gm->GetNormalMap() ? 1.f : 0.f) + 2.f * std::floor(gm->GetClearcoat() * 100.f + 0.5f) + 512.f * (f32)gm->GetGrain() + (gm->GetWearMap() ? (gm->IsWearGlass() ? 4096.f : 2048.f) : 0.f);     // (and 2048 worn: its wear map in the height map's place)
 		// (its own light, as its flags say - surface.frag: lit by none without Diffuse, PBR or cel shading; by distance
 		// alone with Lighting2D) and an additive one's colour by its cover
 		{

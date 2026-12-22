@@ -780,6 +780,50 @@ vec4 WearAt(vec3 c, vec3 N, vec2 size)
 	return mix(a, b, fy);
 }
 vec3 WearToWorld(vec3 v) { return vec3(dot(uDraw.normalRows[0].xyz, v), dot(uDraw.normalRows[1].xyz, v), dot(uDraw.normalRows[2].xyz, v)); }
+// Glass worn (GenericShaderMaterial::SetWearMap's second argument - a lamp's lens, what is lit behind it): it does not
+// dent, it breaks. The wear map's last row, texel 6: how broken the glass is at the object's four corners, 0 whole .. 1
+// gone - x front left, y front right, z rear left, w rear right (front: -z, left: -x; texel 7 x: from how far along z
+// off the middle). See-through, it falls out in jagged pieces, cracks in what is left; solid - the lamp's inside - it is
+// dark and smashed. Either way it no longer shines.
+void BreakGlass(inout SurfaceData s)
+{
+	ivec2 ts = textureSize(sampler2D(uHeightMap, uLinearClamp), 0);
+	int H = ts.y - 1;
+	if (H < 1 || ts.x < 8) return;
+	vec4 g = texelFetch(sampler2D(uHeightMap, uLinearClamp), ivec2(6, H), 0);
+	if (max(max(g.x, g.y), max(g.z, g.w)) < 0.01) return;
+	float from = texelFetch(sampler2D(uHeightMap, uLinearClamp), ivec2(7, H), 0).x;
+	vec3 d = vWorldPosition - uDraw.model[3].xyz;
+	vec3 o = d.x * uDraw.normalRows[0].xyz + d.y * uDraw.normalRows[1].xyz + d.z * uDraw.normalRows[2].xyz;
+	if (abs(o.z) < from) return;
+	float k = o.z < 0.0 ? (o.x < 0.0 ? g.x : g.y) : (o.x < 0.0 ? g.z : g.w);
+	if (k < 0.01) return;
+	s.emission = vec3(0.0);
+	// (its pieces: cells about 4 cm across, straight-edged - the nearest of a jittered grid's points)
+	vec2 q = vec2(o.x + o.z * 0.55, o.y + o.z * 0.35) / 0.04, id = floor(q);
+	float a = 9.0, b = 9.0; vec2 best = id;
+	for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+	{
+		vec2 c = id + vec2(float(x), float(y));
+		vec2 p = c + vec2(WearHash(c + 3.7), WearHash(c + 19.1));
+		float l = distance(q, p);
+		if (l < a) { b = a; a = l; best = c; } else if (l < b) b = l;
+	}
+	float edge = 1.0 - smoothstep(0.02, 0.09, b - a), gone = step(WearHash(best + 41.3), 0.25 + 0.6 * k);
+	if (s.alpha < 0.95)
+	{
+		if (gone > 0.5) discard;
+		s.albedo = mix(s.albedo, vec3(0.62, 0.65, 0.65), edge);
+		s.alpha = max(s.alpha, 0.18 + 0.6 * edge);
+		s.roughness = mix(s.roughness, 0.4, edge);
+	}
+	else
+	{
+		s.albedo *= mix(0.30, 0.10, gone);
+		s.albedo = mix(s.albedo, vec3(0.30, 0.31, 0.31), edge * (1.0 - gone) * 0.7);
+		s.metallic *= 0.3; s.roughness = max(s.roughness, 0.55);
+	}
+}
 void Wear(inout SurfaceData s, inout vec3 n, vec3 ng)
 {
 	ivec2 ts = textureSize(sampler2D(uHeightMap, uLinearClamp), 0);
@@ -977,7 +1021,7 @@ void main()
 	// as its tone, its stray colours (a road is grey: a picture stretched over metres carries its compression as pink and
 	// green patches) mostly taken out
 	// (worn: GenericShaderMaterial::SetWearMap, surface.w past 2048)
-	if (uDraw.surface.w >= 2048.0) Wear(s, n, ng);
+	if (uDraw.surface.w >= 4096.0) BreakGlass(s); else if (uDraw.surface.w >= 2048.0) Wear(s, n, ng);
 	if (mod(uDraw.surface.w, 2048.0) >= 512.0)
 	{
 		vec3 g = AsphaltGrain(vWorldPosition, ng);     // (x its tone about 1, yz its slope)

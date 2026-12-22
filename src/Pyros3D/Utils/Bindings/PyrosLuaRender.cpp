@@ -442,7 +442,8 @@ namespace p3d {
 				"setRoughness", &GenericShaderMaterial::SetRoughness,
 				"setClearcoat", &GenericShaderMaterial::SetClearcoat,
 				"setGrain", &GenericShaderMaterial::SetGrain,
-				"setWearMap", &GenericShaderMaterial::SetWearMap,
+				"setWearMap", [](GenericShaderMaterial &m, const std::shared_ptr<Texture> &t, sol::optional<bool> glass) { m.SetWearMap(t, glass.value_or(false)); },
+				"canBreakGlass", [](GenericShaderMaterial &) { return true; },     // (setWearMap(map, true): surface.frag BreakGlass)
 				"setMetallicRoughnessMap", &GenericShaderMaterial::SetMetallicRoughnessMap,
 				"setSSREnabled", &GenericShaderMaterial::SetSSREnabled,
 				"setSubsurface", &GenericShaderMaterial::SetSubsurface,
