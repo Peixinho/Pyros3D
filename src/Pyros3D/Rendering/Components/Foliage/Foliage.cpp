@@ -357,4 +357,108 @@ namespace p3d {
 		}
 	}
 
+	// ---- pressing (Press / Unpress) ----
+	namespace {
+		// (the foliage in a scene now: Register / Unregister)
+		std::vector<FoliageComponent*> g_live;
+	}
+
+	FoliageComponent::~FoliageComponent()
+	{
+		g_live.erase(std::remove(g_live.begin(), g_live.end(), this), g_live.end());
+	}
+
+	void FoliageComponent::Register(SceneGraph* Scene)
+	{
+		Registered = true;
+		if (std::find(g_live.begin(), g_live.end(), this) == g_live.end()) g_live.push_back(this);
+	}
+
+	void FoliageComponent::Unregister(SceneGraph* Scene)
+	{
+		Registered = false;
+		g_live.erase(std::remove(g_live.begin(), g_live.end(), this), g_live.end());
+	}
+
+	uint32 FoliageComponent::Press(const Vec3 &a, const Vec3 &b, const f32 radius, const f32 height, const f32 lean)
+	{
+		if (radius <= 0.f) return 0;
+		const f32 keep = std::min(std::max(height, 0.02f), 1.f), push = std::max(lean, 0.f);
+		// (across the ground: the segment flat, its way along it - where the plants lean - and its bounds)
+		f32 dx = b.x - a.x, dz = b.z - a.z;
+		const f32 len2 = dx * dx + dz * dz, len = sqrtf(len2);
+		const f32 wx = len > 1e-5f ? dx / len : 0.f, wz = len > 1e-5f ? dz / len : 0.f;
+		const f32 minX = std::min(a.x, b.x) - radius, maxX = std::max(a.x, b.x) + radius;
+		const f32 minZ = std::min(a.z, b.z) - radius, maxZ = std::max(a.z, b.z) + radius;
+		const f32 r2 = radius * radius;
+		uint32 laid = 0;
+		for (FoliageComponent* fc : g_live)
+		{
+			GameObject* owner = fc->GetOwner();
+			if (!owner) continue;
+			const Vec3 base = owner->GetWorldPosition();
+			for (Layer &layer : fc->layers)
+			{
+				const f32 bs = layer.spec.blockSize, margin = bs * 0.25f;
+				for (size_t k = 0; k < layer.blocks.size(); k++)
+				{
+					RenderingInstancedComponent* rc = layer.blocks[k].get();
+					if (!rc || rc->transform.empty() || k >= layer.centres.size()) continue;
+					const Vec3 o = base + layer.centres[k];
+					if (maxX < o.x - margin || minX > o.x + bs + margin || maxZ < o.z - margin || minZ > o.z + bs + margin) continue;
+					if (layer.pressed.size() != layer.blocks.size()) layer.pressed.resize(layer.blocks.size());
+					Layer::Pressed &pr = layer.pressed[k];
+					if (pr.block != rc) { pr.block = rc; pr.ups.clear(); }
+					bool touched = false;
+					for (size_t i = 0; i < rc->transform.size(); i++)
+					{
+						Matrix &m = rc->transform[i];
+						const f32 px = o.x + m.m[12], pz = o.z + m.m[14];
+						if (px < minX || px > maxX || pz < minZ || pz > maxZ) continue;
+						// (its distance from the segment, across the ground)
+						f32 t = len2 > 1e-10f ? ((px - a.x) * dx + (pz - a.z) * dz) / len2 : 0.f;
+						t = std::min(std::max(t, 0.f), 1.f);
+						const f32 ex = px - (a.x + dx * t), ez = pz - (a.z + dz * t);
+						if (ex * ex + ez * ez > r2) continue;
+						// (its up axis as it grew - kept the first time - and how tall that is)
+						const Vec3 up(m.m[4], m.m[5], m.m[6]);
+						std::unordered_map<uint32, Vec3>::const_iterator was = pr.ups.find((uint32)i);
+						const bool seen = was != pr.ups.end();
+						const Vec3 grown = seen ? was->second : up;
+						const f32 h = grown.magnitude();
+						if (h <= 1e-6f) continue;
+						// (pressed already as flat, or flatter: left as it is)
+						if (seen && up.y <= grown.y * keep * 1.001f) continue;
+						if (!seen) pr.ups[(uint32)i] = grown;
+						const Vec3 g = grown / h;
+						const Vec3 laidUp = g * (h * keep) + Vec3(wx, 0.f, wz) * (h * push);
+						m.m[4] = laidUp.x; m.m[5] = laidUp.y; m.m[6] = laidUp.z;
+						touched = true;
+						laid++;
+					}
+					if (touched) rc->instanceRevision++;
+				}
+			}
+		}
+		return laid;
+	}
+
+	void FoliageComponent::Unpress()
+	{
+		for (FoliageComponent* fc : g_live)
+			for (Layer &layer : fc->layers)
+			{
+				for (size_t k = 0; k < layer.pressed.size() && k < layer.blocks.size(); k++)
+				{
+					Layer::Pressed &pr = layer.pressed[k];
+					RenderingInstancedComponent* rc = layer.blocks[k].get();
+					if (pr.block != rc || !rc || pr.ups.empty()) { pr.ups.clear(); continue; }
+					for (const auto &u : pr.ups)
+						if (u.first < rc->transform.size()) { Matrix &m = rc->transform[u.first]; m.m[4] = u.second.x; m.m[5] = u.second.y; m.m[6] = u.second.z; }
+					pr.ups.clear();
+					rc->instanceRevision++;
+				}
+			}
+	}
+
 }

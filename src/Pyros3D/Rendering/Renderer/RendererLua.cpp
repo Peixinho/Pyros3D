@@ -37,6 +37,10 @@ namespace p3d {
 			"prepareMeshes", [](SceneRenderer &, SceneGraph* scene, sol::optional<f64> ms) { return (int)SceneRenderer::PrepareMeshes(scene, ms.value_or(4.0)); },
 			// (a game's grass and plants: how far they reach and how many of them, 1 and 1 as authored - a settings menu)
 			"setFoliageQuality", [](SceneRenderer &, float reach, float amount) { FoliageComponent::SetQuality(reach, amount); },
+			// (renderer:pressFoliage(a, b, radius, height, lean): the grass and plants within radius of a..b laid down - kept at
+			// height of their own, leaning lean along a->b - until renderer:unpressFoliage(); how many were laid down)
+			"pressFoliage", [](SceneRenderer &, const Vec3 &a, const Vec3 &b, float radius, sol::optional<float> height, sol::optional<float> lean) { return (int)FoliageComponent::Press(a, b, radius, height.value_or(0.25f), lean.value_or(0.6f)); },
+			"unpressFoliage", [](SceneRenderer &) { FoliageComponent::Unpress(); },
 			"setReflections", [](SceneRenderer &r, bool on, sol::optional<float> reach) { r.SetReflections(on, reach.value_or(150.f)); },
 			"setTemporalMotion", [](SceneRenderer &r, float share) { r.SetTemporalMotion(share); },
 			// (what the last frame cost the GPU, pass by pass - the heaviest twelve: a game's own performance report from

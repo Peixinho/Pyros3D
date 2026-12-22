@@ -31,6 +31,7 @@
 #include <Pyros3D/Assets/Renderable/Terrains/Heightfield.h>
 #include <Pyros3D/Other/Export.h>
 #include <memory>
+#include <unordered_map>
 #include <string>
 #include <vector>
 
@@ -137,6 +138,10 @@ namespace p3d {
 			// spec.densityMap resolved: what Regrow() reads when the map is
 			// not in memory (set by whoever builds the layer).
 			std::string densityMapPath;
+			// Pressed plants (Press): per block, each pressed instance's own up axis as it grew - what Unpress
+			// puts back. Keyed by the block it was taken from: a Regrow's new blocks start unpressed.
+			struct Pressed { RenderingInstancedComponent* block = NULL; std::unordered_map<uint32, Vec3> ups; };
+			std::vector<Pressed> pressed;	// parallel to blocks once anything is pressed
 		};
 
 		// A grass tuft layer with no far mesh of its own gets one: the same tuft simple (GrassTuft's
@@ -145,7 +150,7 @@ namespace p3d {
 		static void SetAutoFarMesh(const bool on);
 		static bool GetAutoFarMesh();
 		FoliageComponent() {}
-		virtual ~FoliageComponent() {}
+		virtual ~FoliageComponent();
 
 		// The block components live on child GameObjects of the owner, made
 		// by whoever builds the layer (SceneSerializer); this only drives
@@ -171,8 +176,18 @@ namespace p3d {
 		static void SetViewer(const Vec3 &worldPosition);
 		static const Vec3 &GetViewer();
 
-		virtual void Register(SceneGraph* Scene) { Registered = true; }
-		virtual void Unregister(SceneGraph* Scene) { Registered = false; }
+		// Plants laid down where something went over them - a wheel, a foot, a body: every plant of every
+		// foliage component in a scene standing within `radius` of the segment a..b (world; measured across
+		// the ground, not up) kept at `height` of its own height (0..1) and leaning `lean` of it along a->b,
+		// the way it was pushed. What is pressed stays pressed (its block's instances changed in place, the
+		// block sent to the GPU again with its next frame) until Unpress. Main thread, between frames.
+		// Returns how many plants it laid down.
+		static uint32 Press(const Vec3 &a, const Vec3 &b, const f32 radius, const f32 height = 0.25f, const f32 lean = 0.6f);
+		// Every pressed plant standing again, as it grew.
+		static void Unpress();
+
+		virtual void Register(SceneGraph* Scene);
+		virtual void Unregister(SceneGraph* Scene);
 		virtual void Init() {}
 		virtual void Update(const f64 time = 0);
 		virtual void Destroy() {}
