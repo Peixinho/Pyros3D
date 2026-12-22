@@ -684,7 +684,7 @@ namespace p3d {
 
 		const uint32 kFramesInFlight = 3;
 		const uint32 kCloudShadowSize = 1024;     // (the clouds' shadow map, texels a side)
-		const uint32 kFrameDataSlot = 1024;       // (a uniform buffer's dynamic offset: 256-byte aligned everywhere)
+		const uint32 kFrameDataSlot = 1280;       // (a uniform buffer's dynamic offset: 256-byte aligned everywhere)
 		// (a slot for each Render, not each frame in flight: a renderer drawn many times inside one host frame - an impostor
 		// bake's 192 views, the bank's 12 - wrote its camera into the same three slots, a memcpy into shared memory the GPU
 		// read only at the frame's submit: every view of an oak's atlas the last one's. 1024 of them, a megabyte a renderer)
@@ -723,6 +723,7 @@ namespace p3d {
 			f32 lens[4];                        // (the screen's lens on this view: centre xy 0..1, z radius - a share of the height, 0 none)
 			f32 haze[4];                        // (the haze layer - RenderGlobals::HazeLayer, x per metre; 0 without a sky, whose colour it takes)
 			f32 cloudLight[4];                  // (rgb: the sun on the clouds' tops, through the air alone; w: how much of a deck they are)
+			f32 heat[16][4];                    // (hot air, the eight nearest plumes: RenderGlobals::HeatPlumes)
 		};
 		// std140, as surface_draw.glsl's DrawData
 		struct DrawData
@@ -6906,6 +6907,28 @@ namespace p3d {
 			fd.projection[3] = view.orthographic ? std::max(view.farZ, view.nearZ + 0.01f) : 0.f;
 			fd.viewport[0] = (f32)targetWidth; fd.viewport[1] = (f32)targetHeight; fd.viewport[2] = 1.f / std::max(1u, targetWidth); fd.viewport[3] = 1.f / std::max(1u, targetHeight);
 			memcpy(fd.view, viewMatrix.m, sizeof(fd.view));
+			{
+				memset(fd.heat, 0, sizeof(fd.heat));
+				const std::vector<RenderGlobals::HeatPlume> &hot = RenderGlobals::HeatPlumes();
+				if (!hot.empty())
+				{
+					const Vec3 e = view.cameraWorld.GetTranslation();
+					std::vector<std::pair<f32, uint32> > near_;
+					for (uint32 h = 0; h < hot.size(); h++)
+					{
+						const f32 d = (hot[h].from - e).magnitude();
+						if (hot[h].strength > 0.01f && hot[h].radius > 0.f && d < 60.f) near_.push_back(std::make_pair(d, h));
+					}
+					std::sort(near_.begin(), near_.end());
+					for (uint32 k = 0; k < near_.size() && k < 8; k++)
+					{
+						const RenderGlobals::HeatPlume &p = hot[near_[k].second];
+						f32* a = fd.heat[k * 2]; f32* b = fd.heat[k * 2 + 1];
+						a[0] = p.from.x; a[1] = p.from.y; a[2] = p.from.z; a[3] = p.radius;
+						b[0] = p.to.x; b[1] = p.to.y; b[2] = p.to.z; b[3] = p.strength;
+					}
+				}
+			}
 			for (uint32 g = 0; g < ShaderGlobals::kCount; g++) { const Vec4 &v = ShaderGlobals::Get(g); fd.globals[g][0] = v.x; fd.globals[g][1] = v.y; fd.globals[g][2] = v.z; fd.globals[g][3] = v.w; }
 		}
 		if (skyLit)

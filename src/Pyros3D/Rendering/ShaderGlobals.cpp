@@ -23,6 +23,7 @@ namespace p3d {
 		f32 &MirrorLevel() { static f32 level = std::numeric_limits<f32>::quiet_NaN(); return level; }
 		Vec4 &ScreenLens() { static Vec4 v(0.5f, 0.5f, 0.f, 0.f); return v; }
 		Vec4 &ScreenLensLook() { static Vec4 v(0.f, 0.f, 0.f, 0.f); return v; }
-		void Reset() { ScreenLens() = Vec4(0.5f, 0.5f, 0.f, 0.f); ScreenLensLook() = Vec4(0.f, 0.f, 0.f, 0.f); AmbientScale() = 1.f; BackgroundOverride() = Vec4(0.f, 0.f, 0.f, 0.f); CloudCover() = -1.f; Haze() = -1.f; HazeLayer() = Vec4(0.f, 150.f, 60.f, 0.f); SkySun() = Vec4(0.f, 0.f, 0.f, 0.f); SkySunLight() = Vec4(0.f, 0.f, 0.f, 0.f); Rain() = 0.f; MirrorLevel() = std::numeric_limits<f32>::quiet_NaN(); }
+		std::vector<HeatPlume> &HeatPlumes() { static std::vector<HeatPlume> v; return v; }
+		void Reset() { HeatPlumes().clear(); ScreenLens() = Vec4(0.5f, 0.5f, 0.f, 0.f); ScreenLensLook() = Vec4(0.f, 0.f, 0.f, 0.f); AmbientScale() = 1.f; BackgroundOverride() = Vec4(0.f, 0.f, 0.f, 0.f); CloudCover() = -1.f; Haze() = -1.f; HazeLayer() = Vec4(0.f, 150.f, 60.f, 0.f); SkySun() = Vec4(0.f, 0.f, 0.f, 0.f); SkySunLight() = Vec4(0.f, 0.f, 0.f, 0.f); Rain() = 0.f; MirrorLevel() = std::numeric_limits<f32>::quiet_NaN(); }
 	}
 }

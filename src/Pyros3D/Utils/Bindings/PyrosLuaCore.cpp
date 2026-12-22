@@ -156,6 +156,16 @@ namespace p3d {
 		// (outside: the blurred picture round it drawn that much smaller - a zoomed-in scope's surroundings kept as they were)
 		lua->set_function("setScreenLens", [](const f32 x, const f32 y, const f32 r, const f32 soft, const f32 blur, const f32 dark, sol::optional<f32> sharp, sol::optional<f32> outside) {
 			RenderGlobals::ScreenLens() = Vec4(x, y, std::max(r, 0.f), std::max(soft, 0.f)); RenderGlobals::ScreenLensLook() = Vec4(blur, dark, sharp.value_or(0.f), outside.value_or(1.f)); });
+		// Hot air the picture wavers through (RenderGlobals::HeatPlumes): setHeatPlumes({ fromX, fromY, fromZ, toX, toY, toZ,
+		// radius, strength, ... }) - eight numbers a plume, all of them each time; {} for none
+		lua->set_function("setHeatPlumes", [](sol::table t) {
+			std::vector<RenderGlobals::HeatPlume> &v = RenderGlobals::HeatPlumes(); v.clear();
+			for (size_t i = 0; i + 8 <= t.size(); i += 8)
+			{
+				f32 n[8]; for (size_t k = 0; k < 8; k++) n[k] = (f32)t.get<sol::optional<double> >((int)(i + k + 1)).value_or(0.0);
+				RenderGlobals::HeatPlume p; p.from = Vec3(n[0], n[1], n[2]); p.to = Vec3(n[3], n[4], n[5]); p.radius = n[6]; p.strength = n[7]; v.push_back(p);
+			}
+		});
 		lua->set_function("clearScreenLens", []() { RenderGlobals::ScreenLens().z = 0.f; });
 		lua->set_function("setSkyMirrorLevel", [](const f32 level) { RenderGlobals::MirrorLevel() = level; });
 		lua->set_function("clearSkyMirrorLevel", []() { RenderGlobals::MirrorLevel() = std::numeric_limits<f32>::quiet_NaN(); });

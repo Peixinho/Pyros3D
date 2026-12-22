@@ -88,13 +88,66 @@ vec3 ACESFitted(vec3 c)
 	return clamp(outM * RRTAndODTFit(inM * c), 0.0, 1.0);
 }
 
+// Hot air (uFrame.heat): the picture seen through it wavers. Each plume a cone of it from where it leaves to where it has
+// gone, widening; a ray passing through it, in front of what is seen there, is bent by its swirls - they lie in the
+// world and rise - and what is bent is looked up a little aside. Never from what stands in front of the plume.
+float HeatNoise(vec3 p)
+{
+	vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	float n = 0.0;
+	for (int k = 0; k < 8; k++)
+	{
+		vec3 o = vec3(float(k & 1), float((k >> 1) & 1), float(k >> 2));
+		vec3 w = mix(1.0 - f, f, o);
+		vec3 q = fract((i + o) * 0.1031); q += dot(q, q.zyx + 31.32);
+		n += w.x * w.y * w.z * fract((q.x + q.y) * q.z);
+	}
+	return n - 0.5;
+}
+vec2 HeatBend(vec2 uv)
+{
+	if (uFrame.heat[0].w <= 0.0 || Orthographic()) return uv;
+	vec3 v = ViewPointAt(vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0), 1.0);
+	mat3 back = transpose(mat3(uFrame.view));
+	float vl = length(v);
+	vec3 ray = back * (v / vl), eye = uFrame.cameraPosition.xyz;
+	ivec2 ds = textureSize(sampler2D(uDepth, uLinearClamp), 0);
+	float z = texelFetch(sampler2D(uDepth, uLinearClamp), clamp(ivec2(uv * vec2(ds)), ivec2(0), ds - 1), 0).r;
+	float far = z > 0.0 ? DepthDistance(z) * vl : 1e6;
+	vec2 off = vec2(0.0); float nearest = 1e6;
+	for (int i = 0; i < 8; i++)
+	{
+		vec4 a = uFrame.heat[i * 2], b = uFrame.heat[i * 2 + 1];
+		if (a.w <= 0.0) break;
+		// (the ray's nearest pass by the plume's middle line)
+		vec3 d = b.xyz - a.xyz, w = eye - a.xyz;
+		float dd = max(dot(d, d), 1e-6), rd = dot(ray, d), rw = dot(ray, w), dw = dot(d, w);
+		float s = clamp((dw - rd * rw) / max(dd - rd * rd, 1e-6), 0.0, 1.0);
+		float t = dot(a.xyz + d * s - eye, ray);
+		if (t < 0.15 || t > far) continue;
+		float wide = a.w * (1.0 + 2.2 * s);
+		float r = length(eye + ray * t - (a.xyz + d * s)) / wide;
+		if (r >= 1.0) continue;
+		float k = b.w * (1.0 - r * r) * (1.0 - r * r) * (1.0 - s) * smoothstep(0.0, 0.06, s + 0.03);
+		vec3 p = (eye + ray * t) / 0.075 - vec3(0.0, uFrame.sky.z * 11.0, 0.0);
+		vec2 n = vec2(HeatNoise(p) + 0.5 * HeatNoise(p * 2.1 + 5.0), HeatNoise(p + 41.7) + 0.5 * HeatNoise(p * 2.1 + 23.0));
+		off += n * k * uFrame.projection.xy * (0.030 / max(t, 1.2));
+		nearest = min(nearest, t);
+	}
+	if (off == vec2(0.0)) return uv;
+	vec2 to = clamp(uv + off * vec2(0.5, -0.5), vec2(0.001), vec2(0.999));
+	float zt = texelFetch(sampler2D(uDepth, uLinearClamp), clamp(ivec2(to * vec2(ds)), ivec2(0), ds - 1), 0).r;
+	return zt > 0.0 && DepthDistance(zt) * vl < nearest ? uv : to;
+}
+
 void Tonemap()
 {
-	vec3 hdr = Sane(texture(sampler2D(uScene, uLinearClamp), vUV).rgb);
+	vec2 at = HeatBend(vUV);
+	vec3 hdr = Sane(texture(sampler2D(uScene, uLinearClamp), at).rgb);
 	// The picture sharpened (g4.w: how much, 0 off) - what the temporal resolve's filtering took, given back here on the
 	// finished picture, which stands still, not in the resolve against a frame that moves with its jitter. By the
 	// neighbourhood's own contrast (AMD's CAS): most where it is soft, none where an edge is already hard - no halo
-	if (uDraw.g4.w > 0.0)
+	if (uDraw.g4.w > 0.0 && at == vUV)
 	{
 		vec2 px = 1.0 / vec2(textureSize(sampler2D(uScene, uLinearClamp), 0));
 		vec3 c = hdr / (1.0 + LumaOf(hdr));

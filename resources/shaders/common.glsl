@@ -36,6 +36,8 @@ layout(set = 1, binding = 0, std140) uniform FrameData
 	                         // the eye), z the height over which it thins to a third (m), w its base (world y) - HazeDepth
 	vec4 cloudLight;         // rgb: the light on the clouds' tops - the sun's through the air alone, whatever a game's weather leaves of
 	                         // the scene's light on the ground under them; w: how much of a deck the clouds are (0 broken .. 1 overcast)
+	vec4 heat[16];           // hot air (RenderGlobals::HeatPlumes), the eight nearest: two each - xyz where it leaves and w how wide it is
+	                         // there (m; 0: none), xyz where it has gone and w how hot (0..1) - tonemap.frag bends the picture through it
 } uFrame;
 // The light of an overcast deck, from under it or inside it (radiance, the same all round): the daylight that fell on
 // its top - the sun's and the clear sky's (skyTop: the sky's radiance straight up) - a sixth of it let down through,

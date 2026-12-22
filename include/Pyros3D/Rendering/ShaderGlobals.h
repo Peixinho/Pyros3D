@@ -11,6 +11,7 @@
 
 #include <Pyros3D/Other/Export.h>
 #include <Pyros3D/Core/Math/Math.h>
+#include <vector>
 
 namespace p3d {
 
@@ -55,6 +56,11 @@ namespace p3d {
 		// height (z 0: none); ScreenLensLook x the blur outside it (0..1), y how dark it goes there (0..1), z: what is nearer than that (m) is left sharp, w: the blurred picture outside drawn that much smaller (1 as it is)
 		PYROS3D_API Vec4 &ScreenLens();
 		PYROS3D_API Vec4 &ScreenLensLook();
+		// Hot air the picture is seen wavering through - an exhaust's, over a fire, a vent, a hot bonnet: where each plume
+		// leaves (from, `radius` wide), where it has gone (to: three times as wide, cooled) and how hot (0..1). Set anew
+		// whenever they move; the eight nearest each view's eye are drawn (tonemap.frag HeatBend)
+		struct HeatPlume { Vec3 from, to; f32 radius, strength; };
+		PYROS3D_API std::vector<HeatPlume> &HeatPlumes();
 		// (all of it back to the engine's: a game ended)
 		PYROS3D_API void Reset();
 	}
