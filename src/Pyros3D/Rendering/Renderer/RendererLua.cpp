@@ -55,6 +55,8 @@ namespace p3d {
 				for (size_t i = 0; i < ps.size() && i < 12; i++) { snprintf(b, sizeof(b), " %s=%.2f", ps[i].name.c_str(), ps[i].gpuMs); out += b; }
 				return out;
 			},
+			// (renderer:setCloudSize(k): 1 as they are, 2 twice as broad and as far apart - fewer, larger clouds)
+			"setCloudSize", [](SceneRenderer &r, float size) { r.SetCloudSize(size); },
 			"setClouds", [](SceneRenderer &r, float cover, sol::optional<int> steps, sol::optional<float> shadow) { r.SetClouds(cover, (uint32)steps.value_or(40), shadow.value_or(0.45f)); },
 			"setAutoExposure", [](SceneRenderer &r, bool on, sol::optional<f32> ev) { r.SetAutoExposure(on, ev.value_or(0.f)); },
 			// setExposureMeterFrom(metres): the auto exposure meters only what is that far and further - a cabin's view (0: all)

@@ -252,7 +252,7 @@ namespace p3d {
 			for (int i = 0; i < 9; i++) ambientSH[i] = o.ambientSH[i];
 			background = o.background; exposure = o.exposure; toneCurve = o.toneCurve;
 			if (autoExposure != o.autoExposure || exposureEV != o.exposureEV) { autoExposure = o.autoExposure; exposureEV = o.exposureEV; exposureRestart = true; }
-			skyOn = o.skyOn; hazeDensity = o.hazeDensity; cloudCover = o.cloudCover; cloudSteps = o.cloudSteps; cloudShadow = o.cloudShadow;
+			skyOn = o.skyOn; hazeDensity = o.hazeDensity; cloudCover = o.cloudCover; cloudSize = o.cloudSize; cloudSteps = o.cloudSteps; cloudShadow = o.cloudShadow;
 			reflectionsOn = o.reflectionsOn; reflectionReach = o.reflectionReach; reflectionSteps = o.reflectionSteps;
 			lodOn = o.lodOn; cullingOn = o.cullingOn; probesOn = o.probesOn;
 			shaftsStrength = o.shaftsStrength; dofFocus = o.dofFocus; dofRange = o.dofRange; dofBlur = o.dofBlur; motionShutter = o.motionShutter;
@@ -287,6 +287,9 @@ namespace p3d {
 		std::vector<SceneGraph*> overlayScenes;
 		// Screen-space reflections on glossy surfaces (the sea, wet stone, polished floors): on, how far a ray goes, its steps
 		void SetReflections(const bool on, const f32 reach = 150.f, const uint32 steps = 48) { reflectionsOn = on; reflectionReach = std::max(reach, 1.f); reflectionSteps = std::min(std::max(steps, 8u), 64u); }
+		// The clouds' size: 1 as they are, 2 twice as broad, as far apart and their outline's billows as large (the same
+		// cover) - a calmer sky of fewer, larger clouds; under 1 smaller and more.
+		void SetCloudSize(const f32 size) { cloudSize = std::min(std::max(size, 0.25f), 8.f); }
 		void SetClouds(const f32 cover, const uint32 steps = 40, const f32 shadow = 0.45f) { cloudCover = std::min(std::max(cover, 0.f), 1.f); cloudSteps = std::min(std::max(steps, 8u), 128u); cloudShadow = std::min(std::max(shadow, 0.f), 1.f); }
 		// Where the materials' surfaces compiled to SPIR-V are kept (PYROS_RENDERER_SURFACE_CACHE too): read before compiling,
 		// written after - a browser build has no compiler, and reads only what a native run put there
@@ -738,7 +741,7 @@ namespace p3d {
 		gfx::Buffer skyData;                       // (each frame's inverse view-projection, for the sky's directions)
 		bool skyOn = false, transmittanceMade = false;
 		f32 hazeDensity = 1.f;
-		f32 cloudCover = 0.52f, cloudShadow = 0.45f; uint32 cloudSteps = 40;
+		f32 cloudCover = 0.52f, cloudShadow = 0.45f, cloudSize = 1.f; uint32 cloudSteps = 40;
 		// (the clouds' shadow map: over the ground round the camera, snapped to its texels)
 		gfx::Texture cloudShadowTex; gfx::Pipeline cloudShadowPipeline; gfx::Shader cloudShadowFS; gfx::BindGroup cloudShadowGroup;
 		f32 cloudGrid[4] = { 0.f, 0.f, 16000.f, 0.f }; bool cloudShadowOn = false;

@@ -6563,7 +6563,7 @@ namespace p3d {
 		SceneRenderer &r = *probeRenderer;
 		r.SetShadowLender(this);     // (the local lights' shadow tiles: this one's, not drawn again for each face)
 		r.ambient = ambient; r.background = background; r.skyOn = skyOn; r.hazeDensity = hazeDensity;
-		r.cloudCover = cloudCover; r.cloudSteps = cloudSteps; r.cloudShadow = cloudShadow;
+		r.cloudCover = cloudCover; r.cloudSize = cloudSize; r.cloudSteps = cloudSteps; r.cloudShadow = cloudShadow;
 		r.surfaceCache = surfaceCache; r.lodOn = lodOn; r.cullingOn = cullingOn;
 		if (r.gi != gi) r.SetGlobalIllumination(gi);     // (the probe's views lit as the scene is)
 		r.SetAmbientEnvironment(ambientMode, ambientSky, ambientEquator, ambientGround, ambientSH);
@@ -6924,7 +6924,7 @@ namespace p3d {
 			// Measured under a shaken camera: up to 18 levels off the true picture at their edges; each frame fresh, none.
 			// PYROS_CLOUD_HISTORY=1 brings it back)
 			static const bool noCloudHistory = getenv("PYROS_CLOUD_HISTORY") == nullptr;
-			sd[40] = (cloudHistory && !noCloudHistory) ? 1.f : 0.f; sd[41] = 0.125f; sd[42] = (f32)(cloudFrame % 1024);
+			sd[40] = (cloudHistory && !noCloudHistory) ? 1.f : 0.f; sd[41] = 0.125f; sd[42] = cloudSize;
 			sd[43] = (cloudLastSeconds > 0.f) ? std::min(std::max(seconds - cloudLastSeconds, 0.f), 0.25f) : 0.f; cloudLastSeconds = seconds;
 			// (the clouds' clock, once a second, into the log - PyrosLog.txt beside the program on Windows: the clouds stood still for
 			// seconds on Duarte's PC, then jumped, where they drift on the Mac. PYROS_CLOUD_LOG: every frame)
