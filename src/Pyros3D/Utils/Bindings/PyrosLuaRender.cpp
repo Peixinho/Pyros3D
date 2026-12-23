@@ -447,6 +447,7 @@ namespace p3d {
 				"setMetallicRoughnessMap", &GenericShaderMaterial::SetMetallicRoughnessMap,
 				"setSSREnabled", &GenericShaderMaterial::SetSSREnabled,
 				"setSubsurface", &GenericShaderMaterial::SetSubsurface,
+				"setAlbedoFloor", &GenericShaderMaterial::SetAlbedoFloor,
 				"setWetness", [](GenericShaderMaterial &m, f32 amount, sol::optional<f32> puddles, sol::optional<f32> size) { m.SetWetness(amount, puddles.value_or(0.f), size.value_or(3.f)); },
 				// mat:setEmission(Vec3 colour, strength [, usesColorMap]) - light the surface gives off itself
 				"setEmission", [](GenericShaderMaterial &m, const Vec3 &color, f32 strength, sol::optional<bool> usesMap) { m.SetEmission(color, strength, usesMap.value_or(false)); },

@@ -3609,6 +3609,7 @@ namespace p3d {
 		dd.wet[3] = it.lodFade;
 		const Vec3 sss = SrgbToLinear(gm->GetSubsurfaceColor());
 		dd.subsurface[0] = sss.x; dd.subsurface[1] = sss.y; dd.subsurface[2] = sss.z; dd.subsurface[3] = gm->GetSubsurfaceStrength();
+		if (dd.subsurface[3] <= 0.f) dd.subsurface[0] = gm->GetAlbedoFloor();     // (nothing under the skin: its colour's place holds the albedo's floor)
 		if (it.lensCut) dd.subsurface[3] = -1.f;     // (not inside the screen's lens: surface.frag - a gun's light under the skin is none)
 		}
 

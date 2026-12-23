@@ -1017,6 +1017,8 @@ void main()
 	Surface(s);
 	gSurfaceMirror = s.reflection;
 #else
+	// (its black lifted: GenericShaderMaterial::SetAlbedoFloor)
+	if (uDraw.subsurface.w == 0.0) s.albedo = mix(s.albedo, vec3(1.0), clamp(uDraw.subsurface.x, 0.0, 1.0));
 	// A ground's grain (GenericShaderMaterial::SetGrain - 1 asphalt), where it lies in the world: the picture's colour kept
 	// as its tone, its stray colours (a road is grey: a picture stretched over metres carries its compression as pink and
 	// green patches) mostly taken out

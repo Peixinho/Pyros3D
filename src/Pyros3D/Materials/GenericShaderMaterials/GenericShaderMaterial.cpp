@@ -68,6 +68,7 @@ namespace p3d
 		m->SetSSRStrength(GetSSRStrength());
 		m->SetAlphaCutoff(AlphaCutoff);
 		if (Subsurface.w > 0.f) m->SetSubsurface(Vec3(Subsurface.x, Subsurface.y, Subsurface.z), Subsurface.w);
+		m->AlbedoFloor = AlbedoFloor;
 		if (Wetness.x > 0.f || Wetness.y > 0.f) m->SetWetness(Wetness.x, Wetness.y, Wetness.z);
 		if (EmissionStrength > 0.f) m->SetEmission(EmissionColor, EmissionStrength, EmissionUsesColorMap);
 		if (UVTransform != Vec4(1.f, 1.f, 0.f, 0.f)) m->SetUVTransform(GetUVScale(), GetUVOffset());
@@ -248,6 +249,11 @@ namespace p3d
 	void GenericShaderMaterial::SetSubsurface(const Vec3 &color, const f32 strength)
 	{
 		Subsurface = Vec4(color.x, color.y, color.z, strength < 0.f ? 0.f : (strength > 1.f ? 1.f : strength));
+	}
+
+	void GenericShaderMaterial::SetAlbedoFloor(const f32 floor)
+	{
+		AlbedoFloor = floor < 0.f ? 0.f : (floor > 1.f ? 1.f : floor);
 	}
 
 	void GenericShaderMaterial::SetAlphaCutoff(const f32 cutoff)

@@ -10,6 +10,6 @@ layout(set = 0, binding = 0, std140) uniform DrawData
 	vec4 skin;               // x: its first bone in the frame's palette (skinned: SKINNED); y: its height map's depth (parallax, 0 none)
 	vec4 wind;               // a plant's sway - wind.glsl
 	vec4 wet;                // x how wet (0 dry .. 1 soaked), y how much of what faces up lies under water, z a puddle's size (m), w a level of detail's crossfade (alphacut.frag)
-	vec4 subsurface;         // rgb the colour light takes under the surface (linear), w how far it travels (0 none .. 1 ~5 cm)
+	vec4 subsurface;         // rgb the colour light takes under the surface (linear), w how far it travels (0 none .. 1 ~5 cm); none, x: the least its albedo is (SetAlbedoFloor)
 	vec4 shape;              // an instanced set's: its instances grown and faded with distance - instancing.glsl, ShapedInstance
 } uDraw;

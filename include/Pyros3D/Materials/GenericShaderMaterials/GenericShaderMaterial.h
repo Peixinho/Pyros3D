@@ -93,6 +93,12 @@ namespace p3d
 		// (surface.frag: a generic material's, for the sun - its wrap past the
 		// terminator, and its light through from behind.)
 		void SetSubsurface(const Vec3 &color, const f32 strength);
+		// The least of the light this surface gives back, 0 to 1 (linear - black plastic about 0.04): its picture's black
+		// lifted to it, its white left alone. No real surface is 0, and one that is shows no light however much falls on
+		// it - a model painted pure black inside is a hole. A colour multiplied over the picture cannot lift it. Held with
+		// SetSubsurface's numbers: a material with light under its skin has no floor.
+		void SetAlbedoFloor(const f32 floor);
+		f32 GetAlbedoFloor() const { return AlbedoFloor; }
 		// A wet surface (PBR materials): `amount` 0 dry .. 1 soaked - darker and glossier;
 		// `puddles` 0..1 how much of the ground facing up lies under still water (a mirror there, its
 		// bumps gone), `size` a puddle's size in metres. Fixed in the world, not the texture.
@@ -250,6 +256,7 @@ namespace p3d
 		f32 AlphaCutoff;
 		// See SetSubsurface(): xyz the colour, w the strength.
 		Vec4 Subsurface = Vec4(1.f, 0.35f, 0.2f, 0.f);
+		f32 AlbedoFloor = 0.f;     // (SetAlbedoFloor)
 		Vec4 Wetness = Vec4(0.f, 0.f, 3.f, 0.f);
 		// See SetEmission(). Emission is the uniform: xyz colour times strength, w uses the colour map.
 		Vec3 EmissionColor = Vec3(1.f, 1.f, 1.f);

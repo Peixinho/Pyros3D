@@ -904,6 +904,7 @@ namespace p3d {
 				m["emission"] = { e.x, e.y, e.z }; m["emissionStrength"] = gm->GetEmissionStrength();
 				if (gm->GetEmissionUsesColorMap()) m["emissionUsesColorMap"] = true;
 			}
+			if (gm->GetAlbedoFloor() > 0.f) m["albedoFloor"] = gm->GetAlbedoFloor();
 			if (gm->GetSubsurfaceStrength() > 0.f)
 			{
 				const Vec3 sc = gm->GetSubsurfaceColor();
@@ -3345,6 +3346,7 @@ static void ReadVolumetric(const json &j, ILightComponent *l)
 			if (j.find("emission") != j.end() && j["emission"].is_array() && j["emission"].size() >= 3 && j.value("emissionStrength", 0.f) > 0.f)
 				gm->SetEmission(Vec3(j["emission"][0].get<f32>(), j["emission"][1].get<f32>(), j["emission"][2].get<f32>()),
 					j.value("emissionStrength", 0.f), j.value("emissionUsesColorMap", false));
+			if (j.contains("albedoFloor") && j["albedoFloor"].is_number()) gm->SetAlbedoFloor(j["albedoFloor"].get<f32>());
 			if (j.find("subsurface") != j.end() && j["subsurface"].is_number())
 			{
 				Vec3 c = gm->GetSubsurfaceColor();
