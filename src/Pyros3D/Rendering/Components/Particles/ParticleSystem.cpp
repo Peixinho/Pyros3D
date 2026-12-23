@@ -270,6 +270,17 @@ namespace p3d {
 		SetNumberInstances(capacity);
 	}
 
+	void ParticleSystem::Carry(const Vec3 &by, const f32 atBirth, const f32 atDeath)
+	{
+		if (SimulatedOnGPU()) return;
+		for (uint32 i = 0; i < liveCount; i++)
+		{
+			Vec4 &p = gpuState[i].data0;
+			const f32 k = Max(0.f, atBirth + (atDeath - atBirth) * p.w);
+			p.x += by.x * k; p.y += by.y * k; p.z += by.z * k;
+		}
+	}
+
 	void ParticleSystem::SetSizes(const f32 startSize, const f32 endSize, const f32 sizeRandomJitter)
 	{
 		desc.startSize = startSize;

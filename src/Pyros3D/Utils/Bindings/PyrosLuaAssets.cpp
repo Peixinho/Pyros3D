@@ -690,6 +690,8 @@ namespace p3d {
 				"setBlendMode", &ParticleSystem::SetBlendMode,
 				// ps:setLocalLightGain(k): its share of the point and spot lights (1 all)
 				"setLocalLightGain", &ParticleSystem::SetLocalLightGain,
+				// ps:carry(by, atBirth, atDeath): the live ones moved along with what they are on
+				"carry", [](ParticleSystem &p, const Vec3 &by, sol::optional<f32> birth, sol::optional<f32> death) { p.Carry(by, birth.value_or(1.f), death.value_or(1.f)); },
 				sol::base_classes, sol::bases<IComponent>()
 				);
 		}

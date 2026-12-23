@@ -99,8 +99,12 @@ float HeatNoise(vec3 p)
 	{
 		vec3 o = vec3(float(k & 1), float((k >> 1) & 1), float(k >> 2));
 		vec3 w = mix(1.0 - f, f, o);
-		vec3 q = fract((i + o) * 0.1031); q += dot(q, q.zyx + 31.32);
-		n += w.x * w.y * w.z * fract((q.x + q.y) * q.z);
+		// (a whole-number hash: the same whichever cell it is asked from, on every card. By fractions, a corner far from the
+		// world's middle came out one value from one cell and another from the next: the picture cut in upright strips)
+		uvec3 c = uvec3(ivec3(i + o));
+		uint h = c.x * 0x8da6b343u ^ c.y * 0xd8163841u ^ c.z * 0xcb1ab31fu;
+		h ^= h >> 15; h *= 0x7feb352du; h ^= h >> 13;
+		n += w.x * w.y * w.z * float(h >> 8) * (1.0 / 16777216.0);
 	}
 	return n - 0.5;
 }
@@ -128,7 +132,9 @@ vec2 HeatBend(vec2 uv)
 		float wide = a.w * (1.0 + 2.2 * s);
 		float r = length(eye + ray * t - (a.xyz + d * s)) / wide;
 		if (r >= 1.0) continue;
-		float k = b.w * (1.0 - r * r) * (1.0 - r * r) * (1.0 - s) * smoothstep(0.0, 0.06, s + 0.03);
+		float k = b.w * (1.0 - r * r) * (1.0 - r * r) * (1.0 - s) * smoothstep(0.0, 0.06, s + 0.03)
+			// (not what is close to the eye: from a car's own seat its swirls were as wide as the windscreen, the view unreadable)
+			* smoothstep(1.5, 4.0, t);
 		vec3 p = (eye + ray * t) / 0.075 - vec3(0.0, uFrame.sky.z * 11.0, 0.0);
 		vec2 n = vec2(HeatNoise(p) + 0.5 * HeatNoise(p * 2.1 + 5.0), HeatNoise(p + 41.7) + 0.5 * HeatNoise(p * 2.1 + 23.0));
 		off += n * k * uFrame.projection.xy * (0.030 / max(t, 1.2));

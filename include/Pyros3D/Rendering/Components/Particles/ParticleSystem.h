@@ -182,6 +182,11 @@ namespace p3d {
 		// Kills every live particle immediately.
 		void Clear();
 
+		// Every live particle moved by `by` (world, metres), taking `atBirth` of it when new and `atDeath` at the end of its
+		// life, straight between (below 0: none) - what stays with a thing that moves: the flames on a burning car, the
+		// foot of its smoke. The CPU simulation's.
+		void Carry(const Vec3 &by, const f32 atBirth = 1.f, const f32 atDeath = 1.f);
+
 		uint32 GetLiveParticleCount() const { return liveCount; }
 		bool IsPlaying() const { return playing; }
 
