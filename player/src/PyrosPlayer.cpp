@@ -524,6 +524,17 @@ end
 	// The whole screen, or a window: the desktop's own resolution, so nothing about the
 	// display changes and Alt+Tab is instant. Alt+Enter and F11 do the same from the
 	// keyboard in any game (Update()).
+	// openUrl(address): a web page in the player's own browser - true once handed over. http and https only, printable and
+	// without spaces: a script cannot start a program or open a file with it.
+	lua.set_function("openUrl", [](const std::string &url) {
+		if (url.size() > 2000 || (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0)) { echo("ERROR: openUrl - only a web address (http, https)"); return false; }
+		for (const char c : url) if (c <= ' ' || c > '~' || c == '"' || c == '\\' || c == '<' || c == '>' || c == '^' || c == '`') { echo("ERROR: openUrl - a character that has to be encoded"); return false; }
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+		if (SDL_OpenURL(url.c_str()) == 0) return true;
+		echo(std::string("ERROR: openUrl - ") + SDL_GetError());
+#endif
+		return false;
+	});
 	lua.set_function("setFullscreen", [this](bool on) {
 		// (from a mode of its own - setFullscreenMode - to the desktop's: out first, so the display is put back)
 		if (on && (SDL_GetWindowFlags(GetSDLWindow()) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN) SDL_SetWindowFullscreen(GetSDLWindow(), 0);
