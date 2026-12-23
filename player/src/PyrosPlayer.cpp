@@ -397,7 +397,7 @@ void PyrosPlayer::Init()
 		const char* rt = std::getenv("PYROS_RENDER_THREAD");
 		const bool on = !(rt && rt[0] == '0');
 		renderer->SetRenderThread(on);
-		fprintf(stderr, "[renderer] render thread %s\n", on ? "on" : "off (PYROS_RENDER_THREAD=0)");
+		fprintf(stderr, "[renderer] render thread %s\n", renderer->GetRenderThread() ? "on" : on ? "off (this device is one thread's)" : "off (PYROS_RENDER_THREAD=0)");
 	}
 	// (the game's surface cache, where its folder has one: a native run writes the materials' surfaces there, SPIR-V
 	// and WGSL, and the browser build - which compiles none - reads them)

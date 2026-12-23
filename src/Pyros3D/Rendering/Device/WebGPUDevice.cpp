@@ -501,6 +501,9 @@ namespace p3d { namespace gfx {
 			caps.bc = wgpuAdapterHasFeature(adapter, WGPUFeatureName_TextureCompressionBC);
 			caps.timestamps = wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery);
 			caps.maxPushConstantBytes = kDrawDataSlot;
+#if defined(__EMSCRIPTEN__)
+			caps.otherThreads = false;
+#endif
 
 			std::vector<WGPUFeatureName> features;
 			if (caps.bc) features.push_back(WGPUFeatureName_TextureCompressionBC);

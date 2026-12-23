@@ -6592,7 +6592,7 @@ namespace p3d {
 
 	void SceneRenderer::SetRenderThread(const bool on)
 	{
-		if (on == threaded) return;
+		if (on == threaded || (on && !device->Caps().otherThreads)) return;     // (a browser's device: its own thread's alone)
 		WaitIdle();
 		if (on)
 		{

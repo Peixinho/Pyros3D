@@ -34,6 +34,23 @@ set(PYROS_EMSCRIPTEN_SHELL_FLAGS
 	"SHELL:-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$stringToNewUTF8"
 )
 
+# ---------------------------------------------------------------------------
+# Threads (PYROS_WEB_THREADS=ON): the job system's workers, the asset streamer, the maps made ready beside the frame.
+# Every object of the module is compiled for them, third parties' included - so for the whole tree, before any target.
+# The page must be served cross-origin isolated (Cross-Origin-Opener-Policy: same-origin, Cross-Origin-Embedder-Policy:
+# require-corp), or the browser gives it no shared memory and the module does not start: off unless asked.
+# The workers are made with the page: one asked for later starts only once the frame has returned to the browser.
+# ---------------------------------------------------------------------------
+option(PYROS_WEB_THREADS "The browser build with threads (its page served cross-origin isolated)" OFF)
+if (PYROS_WEB_THREADS)
+	add_compile_options(-pthread)
+	add_link_options(-pthread
+		"SHELL:-sPTHREAD_POOL_SIZE=navigator.hardwareConcurrency+6"
+		"SHELL:-sPTHREAD_POOL_SIZE_STRICT=0"
+		"SHELL:-sMALLOC=mimalloc")
+	message(STATUS "Pyros3D: the browser build with threads - its page wants COOP/COEP headers")
+endif()
+
 # Applied to every target that needs the ports' compile-time defines/includes.
 function(pyros_emscripten_apply_compile target)
 	target_compile_options(${target} PRIVATE ${PYROS_EMSCRIPTEN_SHELL_FLAGS})
@@ -46,6 +63,8 @@ function(pyros_emscripten_apply_link target)
 		${PYROS_EMSCRIPTEN_SHELL_FLAGS}
 		"SHELL:-sWASM=1"
 		"SHELL:-lembind"
+		# (the most a page can have, 32-bit addresses: the default stops at half of it, and a big game's pictures want more)
+		"SHELL:-sMAXIMUM_MEMORY=4GB"
 	)
 	set_target_properties(${target} PROPERTIES SUFFIX ".html")
 endfunction()

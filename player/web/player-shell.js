@@ -122,10 +122,91 @@
     msg.textContent = text;
     if (fraction !== undefined) bar.style.width = Math.round(100 * fraction) + '%';
   }
+  // What went wrong, on the page: the reason first, then what the browser and the game said last - whoever plays has no
+  // console open, and a black page says nothing. The first reason stays: what follows it is usually its consequence.
+  const said = [];
+  let gpuInfo = 'not asked yet';
+  let failed = false;
+  function note(text) {
+    said.push(String(text).slice(0, 400));
+    if (said.length > 40) said.shift();
+  }
+  // Errors that did not stop the game (the picture may be black or wrong): a button that shows them, over the game
+  let offered = false;
+  function offerDetails() {
+    if (offered || failed) return;
+    offered = true;
+    const b = document.createElement('button');
+    b.textContent = 'Problem details';
+    b.style.cssText = 'position:fixed;z-index:7;left:10px;top:10px;background:#000a;color:#fff;border:1px solid #fff5;border-radius:8px;padding:8px 12px;font:13px system-ui';
+    b.addEventListener('click', function () { b.remove(); fail('The graphics card reported errors.'); });
+    document.body.appendChild(b);
+  }
   function fail(text) {
+    console.error(text);
+    if (failed) return;
+    failed = true;
     status(text);
     bar.parentElement.style.display = 'none';
-    console.error(text);
+    overlay.classList.remove('gone');
+    const box = document.createElement('textarea');
+    box.readOnly = true;
+    box.style.cssText = 'width:min(900px,90vw);height:40vh;background:#111;color:#bbb;border:1px solid #444;font:12px monospace;-webkit-user-select:text;user-select:text;touch-action:auto';
+    const fill = function () {
+      box.value = text + '\n\nBrowser: ' + navigator.userAgent + '\nGraphics: ' + gpuInfo +
+        '\nIsolated (threads): ' + (window.crossOriginIsolated === true) + ', processors: ' + navigator.hardwareConcurrency +
+        '\n\n' + said.join('\n');
+    };
+    fill();
+    setInterval(fill, 1000);
+    overlay.appendChild(box);
+  }
+  window.addEventListener('error', function (e) {
+    if (!e.message) return;
+    note(e.message + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''));
+    if (!/ResizeObserver/.test(e.message)) fail('The game stopped: ' + e.message);
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    const why = e.reason && e.reason.message ? e.reason.message : String(e.reason);
+    note('rejected: ' + why);
+    // (the pointer or the full screen refused by the browser: the game goes on without)
+    if (e.reason && e.reason.name === 'RuntimeError') fail('The game stopped: ' + why);
+  });
+
+  // Asked before the game is downloaded: can this browser draw it at all? The player draws with WebGPU only. Returns
+  // the reason it cannot, or null.
+  async function whyNot() {
+    if (typeof SharedArrayBuffer === 'undefined' && window.crossOriginIsolated === false && !window.isSecureContext)
+      return 'This page has to be opened over https.';
+    if (!navigator.gpu) return 'This browser has no WebGPU, which the game draws with. A current Chrome or Edge has it.';
+    let adapter = null;
+    try { adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); } catch (e) { note('requestAdapter: ' + e.message); }
+    if (!adapter) {
+      gpuInfo = 'no adapter';
+      return 'This browser gives the game no graphics card (WebGPU is there, with no adapter). In Chrome or Edge, check that graphics acceleration is on in the settings, under System.';
+    }
+    const i = adapter.info || {};
+    gpuInfo = [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(' ') + (i.isFallbackAdapter ? ' (software)' : '') +
+      '; features: ' + Array.from(adapter.features).join(' ') + '; sampled textures ' + adapter.limits.maxSampledTexturesPerShaderStage +
+      ', samplers ' + adapter.limits.maxSamplersPerShaderStage + ', texture ' + adapter.limits.maxTextureDimension2D;
+    console.log('Graphics: ' + gpuInfo);
+    return null;
+  }
+  // The game's own device: told when the browser takes it away (a driver reset, out of memory)
+  if (window.GPUAdapter) {
+    const request = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = async function (d) {
+      let device;
+      try { device = await request.call(this, d); } catch (e) {
+        fail('The graphics card refused the game: ' + e.message);
+        throw e;
+      }
+      device.lost.then(function (l) {
+        note('device lost: ' + l.reason + ' ' + l.message);
+        if (l.reason !== 'destroyed') fail('The graphics card stopped answering: ' + (l.message || l.reason));
+      });
+      return device;
+    };
   }
 
   // One request for the list, one for the bytes, with the bar following the
@@ -210,8 +291,11 @@
         if (name.indexOf('PYROS_') === 0) Module.ENV[name] = value;
       });
       Module.addRunDependency('game-files');
-      loadGame(Module).then(function () {
-        Module.removeRunDependency('game-files');
+      whyNot().then(function (reason) {
+        if (reason) { fail(reason); return false; }
+        return loadGame(Module).then(function () { return true; });
+      }).then(function (loaded) {
+        if (loaded) Module.removeRunDependency('game-files');
       }).catch(function (e) {
         fail('This game could not be loaded (' + (e && e.message ? e.message : e) + ').');
       });
@@ -221,11 +305,12 @@
     // main() has returned: the game is set up and its first frame is next.
     postRun: [function () {
       if (moreToCome) loadRest(Module);
-      setTimeout(function () { overlay.classList.add('gone'); canvas.focus(); resize(); }, 200);
+      setTimeout(function () { if (failed) return; overlay.classList.add('gone'); canvas.focus(); resize(); }, 200);
     }],
     print: function (text) { console.log(text); },
-    printErr: function (text) { console.error(text); },
-    onAbort: function (what) { overlay.classList.remove('gone'); fail('The game stopped: ' + what); }
+    printErr: function (text) { note(text); console.error(text); if (/^WebGPU( error|:)/.test(text)) offerDetails(); },
+    onExit: function (code) { if (code) fail('The game stopped (' + code + ').'); },
+    onAbort: function (what) { fail('The game stopped: ' + what); }
   };
   globalThis.Module = Module;
   resize();

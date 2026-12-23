@@ -238,7 +238,8 @@ namespace p3d { namespace gfx {
 		// What the backend has beyond WebGPU's core - the baseline every feature has to work on
 		bool bindless = false, indirectCount = false, multiDrawIndirect = false, meshShaders = false, rayQuery = false,
 			asyncCompute = false, bc = true, timestamps = false,
-			rg11b10Target = true;       // (R11G11B10F as a render target: WebGPU's core has it only as a feature)
+			rg11b10Target = true,       // (R11G11B10F as a render target: WebGPU's core has it only as a feature)
+			otherThreads = true;        // (used from a thread other than the one that made it: not in a browser - WebGPU's objects stay in their worker)
 		uint32_t maxBindlessTextures = 0, maxPushConstantBytes = 128;
 		std::string name;
 	};
