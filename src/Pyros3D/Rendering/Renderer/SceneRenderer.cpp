@@ -1674,12 +1674,12 @@ namespace p3d {
 		e[7].binding = 7; e[7].buffer = shadowData; e[7].size = sizeof(ShadowData);
 		e[8].binding = 8; e[8].texture = shadowAtlas;
 		e[9].binding = 9; e[9].sampler = shadowCompare;
-		e[10].binding = 10; e[10].texture = skySH;
+		e[10].binding = 10; e[10].texture = Sky().skySH;
 		e[11].binding = 11; e[11].texture = AOForSurfaces();
-		e[12].binding = 12; e[12].texture = skyViewClouded;     // (the sky with its clouds: what the surface mirrors)
+		e[12].binding = 12; e[12].texture = Sky().skyViewClouded;     // (the sky with its clouds: what the surface mirrors)
 		e[13].binding = 13; e[13].texture = prepassDepth;
 		e[14].binding = 14; e[14].sampler = linearClamp;
-		e[15].binding = 15; e[15].texture = cloudShadowTex;     // (the clouds' shadow on the sun)
+		e[15].binding = 15; e[15].texture = Sky().cloudShadowTex;     // (the clouds' shadow on the sun)
 		e[16].binding = 16; e[16].texture = PreviousForSurfaces();      // (last frame's picture: what the reflections find)
 		e[17].binding = 17; e[17].buffer = bonePalette;
 		e[18].binding = 18; e[18].texture = maps[4];     // (the height map: parallax)
@@ -2546,7 +2546,7 @@ namespace p3d {
 		sunShadowOn = false; focusOn = false;
 		lastSunShadowFar = 0.f;     // (none, unless the sun below casts: Gather's next frame keeps off-screen casters this far)
 		// The clouds' shadow map: where it lies and how dark (none until it is made)
-		sd.cloudGrid[0] = cloudGrid[0]; sd.cloudGrid[1] = cloudGrid[1]; sd.cloudGrid[2] = 1.f / cloudGrid[2]; sd.cloudGrid[3] = cloudShadowOn ? cloudShadow : 0.f;
+		sd.cloudGrid[0] = Sky().cloudGrid[0]; sd.cloudGrid[1] = Sky().cloudGrid[1]; sd.cloudGrid[2] = 1.f / Sky().cloudGrid[2]; sd.cloudGrid[3] = Sky().cloudShadowOn ? cloudShadow : 0.f;
 		// (the reflections: only once there is a last frame's picture to find things in)
 		sd.rain[0] = (f32)rainTile;
 		sd.rain[2] = aoDirect;     // (the AO's share on direct light - surface.frag)
@@ -3096,6 +3096,37 @@ namespace p3d {
 		if (it.instances) cl->SetVertexBuffer(1, it.instances, 0);
 		if (it.skinned) cl->SetVertexBuffer(2, it.gpu->skin, 0);
 		if (it.vertexColor && it.colors) cl->SetVertexBuffer(3, it.colors, 0);     // (PrepareItems)
+		// (a big mesh in pieces - a circuit, a town: the pieces this view can see, those next to each other one draw. Whole, all
+		// of it was drawn whichever way the eye looked)
+		static const bool whole = getenv("PYROS_WHOLE_MESHES") != nullptr;     // (to compare)
+		if (culled && !whole && cullingOn && it.gpu->chunked && !it.sided && !it.instances && !it.skinned && !it.movesItself && !it.transparent && it.wind[0] == 0.f && it.radius > 30.f)
+		{
+			const Matrix &w = it.model;
+			const f32 scale = std::sqrt(std::max(w.m[0] * w.m[0] + w.m[1] * w.m[1] + w.m[2] * w.m[2], std::max(w.m[4] * w.m[4] + w.m[5] * w.m[5] + w.m[6] * w.m[6], w.m[8] * w.m[8] + w.m[9] * w.m[9] + w.m[10] * w.m[10])));
+			const auto seen = [&](const MeshGpu::Chunk &ch, const bool one) -> bool
+			{
+				const Vec4 q = w * Vec4(ch.center, 1.f);
+				const f32 r = ch.radius * scale;
+				for (int k = 0; k < 5; k++) if (cullPlanes[k].x * q.x + cullPlanes[k].y * q.y + cullPlanes[k].z * q.z + cullPlanes[k].w < -r) return false;
+				return !(one && smallestDrawn > 0.f && r < smallestDrawn * cullEye.distance(Vec3(q.x, q.y, q.z)));
+			};
+			cl->SetIndexBuffer(it.gpu->chunked, 0, true);
+			uint32 first = 0, count = 0;
+			for (const MeshGpu::Chunk &gr : it.gpu->chunkGroups)
+			{
+				if (!seen(gr, false)) continue;
+				for (uint32 k = 0; k < gr.count; k++)
+				{
+					const MeshGpu::Chunk &ch = it.gpu->chunks[gr.first + k];
+					if (!seen(ch, true)) continue;
+					if (count && first + count == ch.first) { count += ch.count; continue; }
+					if (count) cl->DrawIndexed(count, 1, first, 0, 0);
+					first = ch.first; count = ch.count;
+				}
+			}
+			if (count) cl->DrawIndexed(count, 1, first, 0, 0);
+			return;
+		}
 		cl->SetIndexBuffer(it.sided ? it.gpu->sided : it.gpu->indices, 0, true);
 		cl->DrawIndexed(it.sided ? it.gpu->sidedCount : it.gpu->indexCount, it.instances ? it.instanceCount : 1, 0, 0, 0);
 	}
@@ -3444,7 +3475,7 @@ namespace p3d {
 			e[0].binding = 0; e[0].buffer = frameData; e[0].size = sizeof(FrameData);
 			e[1].binding = 1; e[1].texture = cloudNoise;
 			e[2].binding = 2; e[2].sampler = repeatLinear;
-			e[3].binding = 3; e[3].texture = skyView;
+			e[3].binding = 3; e[3].texture = Sky().skyView;
 			e[4].binding = 4; e[4].sampler = linearClamp;
 			e[5].binding = 5; e[5].buffer = skyData; e[5].size = 192;
 			e[6].binding = 6; e[6].texture = cloudTex[cur ^ 1];      // (last frame's)
@@ -4085,7 +4116,7 @@ namespace p3d {
 			e[2].binding = 3; e[2].sampler = pointClamp;
 			e[3].binding = 7; e[3].buffer = rtInstanceMaterials; e[3].size = rtInstanceMaterialsBytes;
 			e[4].binding = 9; e[4].texture = hdrPrevious;
-			e[5].binding = 10; e[5].texture = skySH;
+			e[5].binding = 10; e[5].texture = Sky().skySH;
 			rtReflectRQGroup = device->CreateBindGroup(rtReflectRQPipeline, e, 6);
 		}
 		if (!hw && !rtReflectGroup)
@@ -4099,7 +4130,7 @@ namespace p3d {
 			e[4].binding = 5; e[4].buffer = rtNodes; e[4].size = rtNodesBytes;
 			e[5].binding = 6; e[5].buffer = rtIndices; e[5].size = rtIndicesBytes;
 			e[6].binding = 7; e[6].buffer = rtMaterials; e[6].size = rtMaterialsBytes;
-			e[7].binding = 10; e[7].texture = skySH;
+			e[7].binding = 10; e[7].texture = Sky().skySH;
 			rtReflectGroup = device->CreateBindGroup(rtReflectPipeline, e, 9);
 		}
 		graph.Use(cl, { { rtReflectTex, gfx::Access::ColorTarget } });
@@ -4231,7 +4262,7 @@ namespace p3d {
 			e[2].binding = 2; e[2].buffer = Fluids().RenderPool(); e[2].size = Fluids().RenderPoolBytes();
 			e[3].binding = 3; e[3].sampler = linearClamp;
 			e[4].binding = 4; e[4].buffer = smokeData; e[4].size = kSmokeDataBytes;
-			e[5].binding = 5; e[5].texture = skySH;
+			e[5].binding = 5; e[5].texture = Sky().skySH;
 			e[6].binding = 6; e[6].texture = hdr;
 			smokeGroup = device->CreateBindGroup(smokePipeline, e, 7);
 		}
@@ -4438,7 +4469,7 @@ namespace p3d {
 			e[2].binding = 7; e[2].buffer = shadowData; e[2].size = sizeof(ShadowData);
 			e[3].binding = 8; e[3].texture = shadowAtlas;
 			e[4].binding = 9; e[4].sampler = shadowCompare;
-			e[5].binding = 15; e[5].texture = cloudShadowTex;
+			e[5].binding = 15; e[5].texture = Sky().cloudShadowTex;
 			e[6].binding = 20; e[6].texture = prepassDepth;
 			e[7].binding = 21; e[7].sampler = pointClamp;
 			beamsGroup = device->CreateBindGroup(beamsPipeline, e, 8);
@@ -4623,7 +4654,7 @@ namespace p3d {
 					en[1].binding = 1; en[1].texture = tex;
 					en[2].binding = 2; en[2].sampler = linearClamp;
 					en[3].binding = 3; en[3].texture = prepassDepth;
-					en[4].binding = 4; en[4].texture = skySH;
+					en[4].binding = 4; en[4].texture = Sky().skySH;
 					en[5].binding = 5; en[5].buffer = lightData; en[5].size = kLightDataSlot;
 					g = device->CreateBindGroup(particleAlphaPipeline, en, 6);
 				}
@@ -4960,12 +4991,12 @@ namespace p3d {
 		e[7].binding = 7; e[7].buffer = shadowData; e[7].size = sizeof(ShadowData);
 		e[8].binding = 8; e[8].texture = shadowAtlas;
 		e[9].binding = 9; e[9].sampler = shadowCompare;
-		e[10].binding = 10; e[10].texture = skySH;
+		e[10].binding = 10; e[10].texture = Sky().skySH;
 		e[11].binding = 11; e[11].texture = AOForSurfaces();
-		e[12].binding = 12; e[12].texture = skyViewClouded;     // (the sky with its clouds: what the surface mirrors)
+		e[12].binding = 12; e[12].texture = Sky().skyViewClouded;     // (the sky with its clouds: what the surface mirrors)
 		e[13].binding = 13; e[13].texture = prepass ? standInDepth : prepassDepth;     // (not the depth being drawn)
 		e[14].binding = 14; e[14].sampler = linearClamp;
-		e[15].binding = 15; e[15].texture = cloudShadowTex;     // (the clouds' shadow on the sun)
+		e[15].binding = 15; e[15].texture = Sky().cloudShadowTex;     // (the clouds' shadow on the sun)
 		e[16].binding = 16; e[16].texture = PreviousForSurfaces();      // (last frame's picture: what the reflections find)
 		e[17].binding = 20; e[17].buffer = materialParams; e[17].size = 16 * std::max<size_t>(1, cs->params.size());
 		e[18].binding = 17; e[18].buffer = bonePalette;
@@ -5539,6 +5570,8 @@ namespace p3d {
 			}
 			if (cullingOn && !md.movesItself) for (const Vec4 &p : planes)
 				if (p.x * it.center.x + p.y * it.center.y + p.z * it.center.z + p.w < -it.radius) { it.visible = false; break; }
+			// (a view that is a small blurred picture - a reflection probe's: what would be a few of its pixels, not drawn)
+			if (smallestDrawn > 0.f && it.visible && !md.movesItself && it.radius > 0.f && it.radius < smallestDrawn * eye.distance(it.center)) it.visible = false;
 			// (a shadow alone - GenericShaderMaterial::SetShadowOnly: a caster as one out of sight is, never drawn to be seen)
 			if (md.gm && md.gm->IsShadowOnly()) { it.visible = false; if (!it.caster) continue; }
 			// (seen: what poses itself only while it is seen - a skinned body, WasSeenRecently - is told so. Lost when the old
@@ -6536,6 +6569,7 @@ namespace p3d {
 			for (ReflectionProbe* p : all)
 			{
 				if (!p || p->GetScene() != scene || !p->GetOwner()) continue;
+				if (secondaryView && p->IsLive()) continue;     // (a mirror's, a monitor's view: seen all over again for each of them, for a few pixels of paint)
 				const ProbeState &st = probeStates[p];
 				const Vec3 at = p->GetOwner()->GetWorldPosition();
 				if (!st.seen || p->IsLive() || st.revision != p->GetCaptureRevision() || (at - st.seenFrom).magnitude() > 0.01f) { next = p; break; }
@@ -6562,6 +6596,11 @@ namespace p3d {
 			probeRenderer->SetDebugView(0);     // (its pictures as they are, whatever this one is asked to show)
 			probeRenderer->SetTemporalAA(false);
 			probeRenderer->SetReflections(false);
+			// (a small blurred picture seen in paint: this one's sky, not worked out again for each of its views, and no sun's
+			// shadows - its own cascades were as many draws again as the view itself)
+			probeRenderer->skyLender = this;
+			probeRenderer->SetSunShadowReach(-1.f);
+			probeRenderer->smallestDrawn = 0.03f;     // (about four of its 128 pixels across)
 		}
 		SceneRenderer &r = *probeRenderer;
 		r.SetShadowLender(this);     // (the local lights' shadow tiles: this one's, not drawn again for each face)
@@ -6703,7 +6742,7 @@ namespace p3d {
 		if (probesOn && scene)
 		{
 			bool any = false;
-			for (ReflectionProbe* pr : ReflectionProbes::All()) if (pr && pr->GetScene() == scene && pr->GetOwner()) { any = true; break; }
+			for (ReflectionProbe* pr : ReflectionProbes::All()) if (pr && pr->GetScene() == scene && pr->GetOwner() && !(secondaryView && pr->IsLive())) { any = true; break; }
 			if (any && !probeAtlas)
 			{
 				gfx::TextureDesc a; a.width = kProbeColumns * kProbeBlockWidth; a.height = kProbeRows * kProbeBlockHeight;
@@ -7085,7 +7124,7 @@ namespace p3d {
 		// The sky's tables, then the sun's shadow (cleared even when off: the surfaces sample it either way)
 		if (skybox)
 			graph.AddPass("SkyboxTables", { { skyViewClouded, Color }, { skySHPartial, Color }, { skySH, Color } }, { skybox }, [=](gfx::CommandList* cl) { RecordSkyboxTables(cl, frameOffset); });
-		else if (skyLit)
+		else if (skyLit && !skyLender)     // (a lender's: drawn by it, read here as they are)
 		{
 			std::vector<W> w = { { skyView, Color }, { skyViewClouded, Color }, { skySHPartial, Color }, { skySH, Color } };
 			if (!transmittanceMade) w.push_back({ transmittance, Color });
@@ -7102,7 +7141,7 @@ namespace p3d {
 			graph.AddPass("Clouds", { { cloudTex[cur], Color } }, { cloudTex[cur ^ 1], skyView, transmittance },
 				[=](gfx::CommandList* cl) { RecordClouds(cl, frameOffset, slot, cur); });
 			cloudHistory = true; cloudFrame++;     // (the next frame blends into this one's)
-			if (cloudShadow > 0.f) graph.AddPass("CloudShadow", { { cloudShadowTex, Color } }, { cloudNoise }, [=](gfx::CommandList* cl) { RecordCloudShadow(cl, frameOffset, slot); });
+			if (cloudShadow > 0.f && !skyLender) graph.AddPass("CloudShadow", { { cloudShadowTex, Color } }, { cloudNoise }, [=](gfx::CommandList* cl) { RecordCloudShadow(cl, frameOffset, slot); });
 		}
 		else cloudShadowOn = false;
 		// (only with something casting: an 8192 x 4096 depth atlas cleared every frame for nothing was a scene without a
@@ -7245,8 +7284,8 @@ namespace p3d {
 						{
 							gfx::Device::BindGroupEntry e[5];
 							e[0].binding = 0; e[0].buffer = frameData; e[0].size = sizeof(FrameData);
-							e[1].binding = 1; e[1].texture = transmittance;
-							e[2].binding = 2; e[2].texture = skyView;
+							e[1].binding = 1; e[1].texture = Sky().transmittance;
+							e[2].binding = 2; e[2].texture = Sky().skyView;
 							e[3].binding = 3; e[3].sampler = linearClamp;
 							e[4].binding = 4; e[4].buffer = skyData; e[4].size = 192;
 							gfx::Device::BindGroupEntry all[6] = { e[0], e[1], e[2], e[3], e[4], gfx::Device::BindGroupEntry() };

@@ -41,6 +41,8 @@ namespace p3d {
 			// height of their own, leaning lean along a->b - until renderer:unpressFoliage(); how many were laid down)
 			"pressFoliage", [](SceneRenderer &, const Vec3 &a, const Vec3 &b, float radius, sol::optional<float> height, sol::optional<float> lean) { return (int)FoliageComponent::Press(a, b, radius, height.value_or(0.25f), lean.value_or(0.6f)); },
 			"unpressFoliage", [](SceneRenderer &) { FoliageComponent::Unpress(); },
+			// (the scene's reflection probes seen and mirrored, or none: their capture costs nothing then)
+			"setReflectionProbes", [](SceneRenderer &r, bool on) { r.SetReflectionProbes(on); },
 			"setReflections", [](SceneRenderer &r, bool on, sol::optional<float> reach) { r.SetReflections(on, reach.value_or(150.f)); },
 			"setTemporalMotion", [](SceneRenderer &r, float share) { r.SetTemporalMotion(share); },
 			// (what the last frame cost the GPU, pass by pass - the heaviest twelve: a game's own performance report from

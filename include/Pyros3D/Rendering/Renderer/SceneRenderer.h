@@ -682,6 +682,11 @@ namespace p3d {
 		void ForgetTexture(const gfx::Texture t);
 		void DropGroupsOf(const gfx::Texture t);     // (every bind group of this renderer that holds it, let go: ForgetTexture's, and for the views that share its textures)
 		SceneRenderer* shareFrom = nullptr;
+		// (the renderer whose sky tables and clouds' shadow this one reads instead of drawing its own - as last drawn there:
+		// a reflection probe's. Set before its first frame: its groups name them)
+		SceneRenderer* skyLender = nullptr;
+		f32 smallestDrawn = 0.f;     // (what is smaller than this - its radius over its distance - is not drawn; 0 all)
+		SceneRenderer &Sky() { return skyLender ? *skyLender : *this; }
 		uint32 textureEpoch = 0;     // (counted up by ForgetTexture)
 		gfx::BindGroup SurfaceGroupFor(const gfx::Pipeline layoutOf, const std::array<gfx::Texture, 5> &maps);
 		uint32 WriteLights(SceneGraph* scene, const View &view, const uint32 slot);
