@@ -496,7 +496,10 @@ vec3 ProbeLevel(vec3 d, int k, ivec2 origin)
 // reflected where the wall is), at this roughness; cover how much of the point it has (0 none, fading out over its
 // blend at the box's faces). The probes come after the lights and the 2D casters, the smallest box first; the first
 // that holds the point is its probe - as the old renderer chose them
-vec3 ProbeReflection(vec3 p, vec3 r, float roughness, out float cover)
+// (one that is for what mirrors only - ReflectionProbe::SetMirrorsOnly, directionCosOuter.w 1, carried along with a car:
+// taken by lacquer, glass and metal, not by the ground, and in full down to its floor, the road - faded in over its
+// blend from there, a car standing on it had a twentieth of it)
+vec3 ProbeReflection(vec3 p, vec3 r, float roughness, bool mirrors, out float cover)
 {
 	cover = 0.0;
 	uint first = uLights.count.x + uLights.count.y;
@@ -504,8 +507,15 @@ vec3 ProbeReflection(vec3 p, vec3 r, float roughness, out float cover)
 	{
 		Light P = uLights.lights[first + i];
 		vec4 bmin = P.positionRange, bmax = P.radianceType;
+		bool carried = P.directionCosOuter.w > 0.5;
+		if (carried)
+		{
+			if (!mirrors) continue;
+			p.y = max(p.y, bmin.y + 0.05);
+		}
 		if (any(lessThan(p, bmin.xyz)) || any(greaterThan(p, bmax.xyz))) continue;
 		vec3 inside = min(p - bmin.xyz, bmax.xyz - p);
+		if (carried) inside.y = bmax.y - p.y;
 		float edge = min(min(inside.x, inside.y), inside.z);
 		cover = bmin.w > 0.0 ? clamp(edge / bmin.w, 0.0, 1.0) : 1.0;
 		vec3 safeR = vec3(abs(r.x) > 1e-5 ? r.x : 1e-5, abs(r.y) > 1e-5 ? r.y : 1e-5, abs(r.z) > 1e-5 ? r.z : 1e-5);
@@ -1304,7 +1314,8 @@ void main()
 		// upright wet thing - a car's glass, its carbon, a wall - then took the screen's reflections too, each a few pixels
 		// of some other part of the picture, changing as the car moved: "the reflections on cars flicker a lot")
 		float probeCover;
-		vec3 probe = ProbeReflection(vWorldPosition, r, envRoughness, probeCover);
+		vec3 probe = ProbeReflection(vWorldPosition, r, envRoughness, coat > 0.0 || s.alpha < 0.999 || metallic > 0.5, probeCover);
+		if (uFrame.frame.w == 17.0) { outColor = vec4(probeCover > 0.0 ? probe * probeCover : vec3(0.3, 0.0, 0.3), 1.0); return; }     // (PYROS_RENDERER_DEBUG=probe: what the reflection probe here gives; violet none)
 		bool giReflects;
 		vec3 giReflection = DDGIReflection(vWorldPosition, n, r, envRoughness, giReflects);
 		vec3 mirrored = mix(mix(giReflects ? giReflection : (sky ? SkyReflection(r, envRoughness) : vec3(0.0)), probe, probeCover), found.rgb, found.a);

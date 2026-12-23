@@ -41,6 +41,15 @@ namespace p3d {
 		// Half the box's size on each axis, metres.
 		void SetExtents(const Vec3 &halfExtents);
 		const Vec3 &GetExtents() const { return extents; }
+		// The box's middle from the object, metres (0: on it): where it is seen from need not be the middle of what it
+		// stands for - a probe carried over a car sees from above its roof, its box's floor the road under it, so what
+		// lies on the road is reflected where it lies
+		void SetBoxOffset(const Vec3 &offset) { boxOffset = offset; }
+		const Vec3 &GetBoxOffset() const { return boxOffset; }
+		// Only for what mirrors - lacquer, glass, metal - and in full down to the box's floor: a probe carried along with
+		// a car, for the cars on the road and not the road, which rises and falls through the box
+		void SetMirrorsOnly(const bool on) { mirrorsOnly = on; }
+		bool GetMirrorsOnly() const { return mirrorsOnly; }
 		void SetBlend(const f32 metres) { blend = metres > 0.f ? metres : 0.f; }
 		f32 GetBlend() const { return blend; }
 
@@ -61,9 +70,10 @@ namespace p3d {
 	private:
 		friend class ReflectionProbes;
 		SceneGraph* scene;
-		Vec3 extents;
+		Vec3 extents, boxOffset = Vec3(0.f, 0.f, 0.f);
 		f32 blend;
 		uint32 captureRevision = 1;
+		bool mirrorsOnly = false;
 		bool live = false; f32 nearZ = 0.05f;
 	};
 

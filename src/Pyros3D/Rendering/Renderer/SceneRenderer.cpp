@@ -2065,12 +2065,12 @@ namespace p3d {
 				if (count + occluders + probes >= kMaxLights) break;
 				ReflectionProbe* p = sp.second;
 				const ProbeState &st = probeStates[p];
-				const Vec3 c = p->GetOwner()->GetWorldPosition(), &e = p->GetExtents();
+				const Vec3 c = p->GetOwner()->GetWorldPosition() + p->GetBoxOffset(), &e = p->GetExtents();
 				LightData &L = out[count + occluders + probes];
 				memset(&L, 0, sizeof(L));
 				L.positionRange[0] = c.x - e.x; L.positionRange[1] = c.y - e.y; L.positionRange[2] = c.z - e.z; L.positionRange[3] = p->GetBlend();
 				L.radianceType[0] = c.x + e.x; L.radianceType[1] = c.y + e.y; L.radianceType[2] = c.z + e.z; L.radianceType[3] = (f32)st.slot;
-				L.directionCosOuter[0] = st.seenFrom.x; L.directionCosOuter[1] = st.seenFrom.y; L.directionCosOuter[2] = st.seenFrom.z;
+				L.directionCosOuter[0] = st.seenFrom.x; L.directionCosOuter[1] = st.seenFrom.y; L.directionCosOuter[2] = st.seenFrom.z; L.directionCosOuter[3] = p->GetMirrorsOnly() ? 1.f : 0.f;
 				probes++;
 			}
 		}
@@ -6559,6 +6559,7 @@ namespace p3d {
 			probeRenderer->SetShareFrom(this);     // (this one's meshes and textures: not a copy of the scene for its faces)
 			probeRenderer->SetName("Reflection probes");
 			probeRenderer->probesOn = false;
+			probeRenderer->SetDebugView(0);     // (its pictures as they are, whatever this one is asked to show)
 			probeRenderer->SetTemporalAA(false);
 			probeRenderer->SetReflections(false);
 		}
@@ -6826,7 +6827,7 @@ namespace p3d {
 			const char* dbg = getenv("PYROS_RENDERER_DEBUG");
 			const std::string d = dbg ? dbg : "";
 			fd.frame[3] = d == "cascades" ? 1.f : d == "ao-off" ? 2.f : d == "ao" ? 3.f : d == "shadows-off" ? 4.f : d == "cloudshadow" ? 5.f
-				: d == "albedo" ? 6.f : d == "normal" ? 7.f : d == "depth" ? 8.f : d == "ssr" ? 9.f : d == "ssrcolor" ? 10.f : d == "lod" ? 11.f : d == "beads" ? 12.f : d == "coatssr" ? 13.f : d == "nobeads" ? 14.f : d == "ssrturn" ? 15.f : d == "glassssr" ? 16.f : 0.f;
+				: d == "albedo" ? 6.f : d == "normal" ? 7.f : d == "depth" ? 8.f : d == "ssr" ? 9.f : d == "ssrcolor" ? 10.f : d == "lod" ? 11.f : d == "beads" ? 12.f : d == "coatssr" ? 13.f : d == "nobeads" ? 14.f : d == "ssrturn" ? 15.f : d == "glassssr" ? 16.f : d == "probe" ? 17.f : 0.f;
 			if (debugView >= 0) fd.frame[3] = (f32)debugView;
 		}
 		{

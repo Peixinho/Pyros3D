@@ -1037,6 +1037,9 @@ end
 				"capture", &ReflectionProbe::Capture,
 				"setExtents", [](ReflectionProbe &p, f32 x, f32 y, f32 z) { p.SetExtents(Vec3(x, y, z)); },
 				"getExtents", [](ReflectionProbe &p) { const Vec3 &e = p.GetExtents(); return std::make_tuple(e.x, e.y, e.z); },
+				// (the box's middle from the object, where it is not seen from the middle: a road under a car as its floor)
+				"setBoxOffset", [](ReflectionProbe &p, f32 x, f32 y, f32 z) { p.SetBoxOffset(Vec3(x, y, z)); },
+				"setMirrorsOnly", &ReflectionProbe::SetMirrorsOnly,
 				"setBlend", &ReflectionProbe::SetBlend, "getBlend", &ReflectionProbe::GetBlend,
 				// (live: seen again all the time, a view a frame - one carried along; near: what stands this close is not seen)
 				"setLive", &ReflectionProbe::SetLive, "isLive", &ReflectionProbe::IsLive,
