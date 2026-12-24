@@ -17,6 +17,10 @@ env:
   # vulkan-sdk-...): volk.c references entry points declared in the Vulkan
   # headers of its own release, so the SDK must not be older than volk.
   VULKAN_SDK_VERSION: "1.4.357.0"
+  # vcpkg's compiled libraries and the sources it downloads: folders of their
+  # own, kept from one run to the next (see "vcpkg's libraries" below).
+  VCPKG_DEFAULT_BINARY_CACHE: D:\vcpkg-archives
+  VCPKG_DOWNLOADS: D:\vcpkg-downloads
 
 jobs:
   build:
@@ -144,6 +148,40 @@ jobs:
           Write-Host "ninja: $((Get-Command ninja).Source)"
           ninja --version
 
+      # vcpkg's libraries, kept between runs. Without this every push
+      # downloaded and compiled all twenty of them, in each of the two jobs -
+      # and failed before a line of ours was built whenever one of their sites
+      # said no (FreeType's GitLab: 429, too many requests).
+      #
+      # The compiled ones are only good for the exact compiler that made them,
+      # which comes with the runner's image: that is in the key, and a new
+      # image compiles them again - from the sources kept beside them, whose
+      # key is the manifest's alone, so not from the network.
+      - name: What vcpkg's libraries are made with
+        id: vcpkg
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE, $env:VCPKG_DOWNLOADS | Out-Null
+          "image=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+
+      - name: Kept sources of vcpkg's libraries
+        id: vcpkg_downloads
+        uses: actions/cache/restore@v4
+        with:
+          # (not the tools it unpacks there: big, and made again from these)
+          path: |
+            D:\vcpkg-downloads
+            !D:\vcpkg-downloads\tools
+            !D:\vcpkg-downloads\temp
+          key: vcpkg-downloads-${{ hashFiles('vcpkg.json', 'vcpkg-ports/**') }}
+
+      - name: Kept vcpkg libraries
+        id: vcpkg_archives
+        uses: actions/cache/restore@v4
+        with:
+          path: D:\vcpkg-archives
+          key: vcpkg-archives-${{ steps.vcpkg.outputs.image }}-${{ hashFiles('vcpkg.json', 'vcpkg-ports/**') }}
+
       - name: Configure (vcpkg installs dependencies here)
         shell: pwsh
         run: |
@@ -204,6 +242,28 @@ jobs:
           $line = Select-String -Path configure.log -Pattern "Renderer: on \(Vulkan" | Select-Object -First 1
           if (-not $line) { throw "the renderer is not on Vulkan - see the Renderer: line in the configure output" }
           Write-Host $line.Line
+
+      # Straight after they are made, not at the job's end: an error in our own
+      # code must not throw them away. (Both jobs make the same ones; the
+      # second to get here finds them kept already, and says so.) The sources
+      # only by a run that compiled everything - one that found the libraries
+      # ready downloaded nothing, and would keep an empty folder for good.
+      - name: Keep the sources of vcpkg's libraries
+        if: steps.vcpkg_downloads.outputs.cache-hit != 'true' && steps.vcpkg_archives.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            D:\vcpkg-downloads
+            !D:\vcpkg-downloads\tools
+            !D:\vcpkg-downloads\temp
+          key: vcpkg-downloads-${{ hashFiles('vcpkg.json', 'vcpkg-ports/**') }}
+
+      - name: Keep vcpkg's libraries
+        if: steps.vcpkg_archives.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: D:\vcpkg-archives
+          key: vcpkg-archives-${{ steps.vcpkg.outputs.image }}-${{ hashFiles('vcpkg.json', 'vcpkg-ports/**') }}
 
       - name: Build
         shell: pwsh
