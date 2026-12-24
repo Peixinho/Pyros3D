@@ -13,6 +13,7 @@
 #ifndef PYROS_RENDERER_SCENERENDERER_H
 #define PYROS_RENDERER_SCENERENDERER_H
 
+#include <chrono>
 #include <Pyros3D/Other/Export.h>
 #include <Pyros3D/Core/Math/Math.h>
 #include <Pyros3D/Rendering/Device/RenderDevice.h>
@@ -685,6 +686,7 @@ namespace p3d {
 		// (the renderer whose sky tables and clouds' shadow this one reads instead of drawing its own - as last drawn there:
 		// a reflection probe's. Set before its first frame: its groups name them)
 		SceneRenderer* skyLender = nullptr;
+		std::chrono::steady_clock::time_point probeDrawnAt;     // (CaptureProbe: when a live probe's last view was drawn)
 		f32 smallestDrawn = 0.f;     // (what is smaller than this - its radius over its distance - is not drawn; 0 all)
 		SceneRenderer &Sky() { return skyLender ? *skyLender : *this; }
 		uint32 textureEpoch = 0;     // (counted up by ForgetTexture)

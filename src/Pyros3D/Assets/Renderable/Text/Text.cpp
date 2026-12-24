@@ -71,7 +71,7 @@ namespace p3d {
 			}
 			return text;
 		}
-		const std::map<char, glyph_properties> glyphs = font->GetGlyphs();
+		const std::map<char, glyph_properties> &glyphs = font->GetGlyphs();
 		const f32 spaceAdvance = font->GetSpaceAdvance() * scale;
 
 		auto advanceOf = [&](const char c) -> f32 {
@@ -248,7 +248,8 @@ namespace p3d {
 					break;
 				default:
 
-					glyph_properties glp = font->GetGlyphs()[laid[i]];
+					const std::map<char, glyph_properties>::const_iterator known = font->GetGlyphs().find(laid[i]);
+					const glyph_properties glp = known != font->GetGlyphs().end() ? known->second : glyph_properties();
 					width = glp.size.x;
 					height = glp.size.y;
 					// Build Quads to the right
@@ -374,7 +375,8 @@ namespace p3d {
 					break;
 				default:
 
-					glyph_properties glp = font->GetGlyphs()[laid[i]];
+					const std::map<char, glyph_properties>::const_iterator known = font->GetGlyphs().find(laid[i]);
+					const glyph_properties glp = known != font->GetGlyphs().end() ? known->second : glyph_properties();
 					width = glp.size.x;
 					height = glp.size.y;
 					// Build Quads to the right

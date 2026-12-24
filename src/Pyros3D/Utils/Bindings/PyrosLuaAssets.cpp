@@ -204,7 +204,7 @@ namespace p3d {
 				"createText", &Font::CreateText,
 				"getTexture", &Font::GetTexture,
 				"getFontSize", &Font::GetFontSize,
-				"getGlyphs", &Font::GetGlyphs
+				"getGlyphs", [](Font &f) { return std::map<char, glyph_properties>(f.GetGlyphs()); }
 				);
 		}
 

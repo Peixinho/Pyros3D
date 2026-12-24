@@ -111,6 +111,8 @@ namespace p3d {
 		virtual f32 GetStepRate() const { return 1.f / m_fixedStep; }
 		virtual uint32 AddStepCallback(const std::function<void(f32)> &fn);
 		virtual void RemoveStepCallback(const uint32 id);
+		virtual uint32 AddStepPrepare(const std::function<void()> &fn);
+		virtual void RemoveStepPrepare(const uint32 id);
 		virtual RayCastHit RayCastIgnoring(const Vec3 &from, const Vec3 &to, IPhysicsComponent* ignore);
 		virtual RayCastHit RayCastFiltered(const Vec3 &from, const Vec3 &to, const std::function<bool(IPhysicsComponent*)> &accept);
 		virtual void SetMassProperties(IPhysicsComponent* pcomp, const f32 mass, const Vec3 &localCenter, const Vec3 &inertia);
@@ -186,6 +188,8 @@ namespace p3d {
 		struct StepCallback { uint32 id; std::function<void(f32)> fn; };
 		std::vector<StepCallback> m_stepCallbacks;
 		uint32 m_nextStepCallback = 1;
+		struct StepPrepare { uint32 id; std::function<void()> fn; };
+		std::vector<StepPrepare> m_stepPrepares;
 		// True while the step callbacks run: forces then go straight to the step.
 		bool m_inStep = false;
 		HeldForce& HeldFor(const b3BodyId body);

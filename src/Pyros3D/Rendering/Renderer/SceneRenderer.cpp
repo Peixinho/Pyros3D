@@ -6584,6 +6584,14 @@ namespace p3d {
 			if (st.slot < 0) { st.seen = true; st.revision = next->GetCaptureRevision(); st.seenFrom = next->GetOwner()->GetWorldPosition(); return; }     // (no block left: not reflected)
 		}
 		if (!device->PipelineReady(probeFilterPipeline)) return;
+		// (a live one's views at most sixty a second: one every frame was a second look through the whole scene each time, at
+		// 150 frames a second for a picture nobody can tell from one a few hundredths older)
+		if (st.seen && next->IsLive())
+		{
+			const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+			if (std::chrono::duration<f64>(now - probeDrawnAt).count() < 1.0 / 66.0) return;
+			probeDrawnAt = now;
+		}
 		if (!probeSeeing) { probeSeeing = next; probeFace = 0; probeRevision = next->GetCaptureRevision(); probeAt = next->GetOwner()->GetWorldPosition(); }
 		// Its views by a renderer of its own as this one draws (its sky, clouds and ambient), no probes of its own,
 		// nothing carried from frame to frame, into this renderer's six pictures

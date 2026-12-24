@@ -301,12 +301,18 @@ namespace p3d {
 			bool contact = false;
 			Vec3 groundPoint, groundNormal;
 			const VehicleSurface* surface = NULL;
+			f32 rayBest = -1e9f; RayCastHit rayHit;     // (CastGround's)
 			VehicleWheelState state;
 			f32 dmgGrip = 1.f, dmgToe = 0.f;     // (damage: SetWheelDamage)
 			bool detached = false;
 		};
 
 		void Step(const f32 dt);
+		// The rays that find the road under each wheel, cast with every other car's before the step (AddStepPrepare), from
+		// where the car stood then - and again in the step where it was moved since
+		void PrepareGround();
+		void CastGround(Wheel &w, const Vec3 &pos, const Quaternion &rot, const Vec3 &up, const Vec3 &forward);
+		bool groundCast = false; Vec3 castPosition; Quaternion castRotation;
 		void FindGround(Wheel &w, const Vec3 &pos, const Quaternion &rot, const Vec3 &up, const Vec3 &forward);
 		f32 EngineTorque(const f32 rpm, const f32 throttle) const;
 		f32 GearRatio(const int gear) const;
@@ -316,7 +322,7 @@ namespace p3d {
 		IPhysics* physics;
 		std::shared_ptr<IPhysicsComponent> chassis;
 		VehicleConfig cfg;
-		uint32 callback = 0;
+		uint32 callback = 0, prepare = 0;
 		Wheel wheels[4];
 		f32 absAxleValve[2] = { 1.f, 1.f };      // (the cycling ABS: a channel an axle - front, rear)
 		bool absAxleDump[2] = { false, false };

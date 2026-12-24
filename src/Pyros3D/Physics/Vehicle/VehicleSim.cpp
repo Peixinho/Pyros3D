@@ -57,6 +57,7 @@ namespace p3d {
 			if (physics->GetMaximumLinearSpeed() < 150.f) physics->SetMaximumLinearSpeed(150.f);
 			physics->Activate(chassis.get());
 			callback = physics->AddStepCallback([this](f32 dt) { Step(dt); });
+			prepare = physics->AddStepPrepare([this]() { PrepareGround(); });
 		}
 		engineOmega = RpmToRadPerSec(cfg.engine.idleRpm);
 	}
@@ -64,6 +65,7 @@ namespace p3d {
 	VehicleSim::~VehicleSim()
 	{
 		if (physics && callback) physics->RemoveStepCallback(callback);
+		if (physics && prepare) physics->RemoveStepPrepare(prepare);
 	}
 
 	void VehicleSim::SetInputs(const f32 steer, const f32 throttle, const f32 brake, const f32 clutch)
@@ -193,7 +195,19 @@ namespace p3d {
 		return throttle * full * enginePower - (1.f - throttle) * friction;
 	}
 
-	void VehicleSim::FindGround(Wheel &w, const Vec3 &pos, const Quaternion &rot, const Vec3 &up, const Vec3 &forward)
+	void VehicleSim::PrepareGround()
+	{
+		groundCast = false;
+		if (!physics || !chassis) return;
+		const IPhysics::BodyState st = physics->GetBodyState(chassis.get());
+		if (!st.valid) return;
+		const Vec3 up = st.rotation * Vec3(0.f, 1.f, 0.f), fwd = st.rotation * Vec3(0.f, 0.f, -1.f);
+		for (int i = 0; i < 4; i++) CastGround(wheels[i], st.position, st.rotation, up, fwd);
+		castPosition = st.position; castRotation = st.rotation;
+		groundCast = true;
+	}
+
+	void VehicleSim::CastGround(Wheel &w, const Vec3 &pos, const Quaternion &rot, const Vec3 &up, const Vec3 &forward)
 	{
 		const VehicleAxle &ax = Axle(w);
 		const f32 r = Tyre(w).radius;
@@ -224,6 +238,17 @@ namespace p3d {
 			const f32 zc = top - hit.distance + sqrtf(std::max(0.f, r * r - dx * dx));
 			if (zc > best) { best = zc; bestHit = hit; }
 		}
+		w.rayBest = best; w.rayHit = bestHit;
+	}
+
+	void VehicleSim::FindGround(Wheel &w, const Vec3 &pos, const Quaternion &rot, const Vec3 &up, const Vec3 &forward)
+	{
+		const VehicleAxle &ax = Axle(w);
+		const f32 r = Tyre(w).radius;
+		const Vec3 mountWorld = pos + rot * w.mount;
+		if (!groundCast) CastGround(w, pos, rot, up, forward);
+		f32 best = w.rayBest;
+		const RayCastHit &bestHit = w.rayHit;
 
 		w.contact = bestHit.hasHit && best >= -ax.droopTravel;
 		w.surface = &defaultSurface;
@@ -290,6 +315,9 @@ namespace p3d {
 		}
 
 		// ---- ground under each wheel (the hub's own motion is in the sub-steps) ----
+		// (the rays cast for where the car stands now, or not at all)
+		if (groundCast && !(castPosition.x == st.position.x && castPosition.y == st.position.y && castPosition.z == st.position.z
+			&& castRotation.w == st.rotation.w && castRotation.x == st.rotation.x && castRotation.y == st.rotation.y && castRotation.z == st.rotation.z)) groundCast = false;
 		f32 load[4] = { 0, 0, 0, 0 }, groundRate[4];
 		for (int i = 0; i < 4; i++)
 		{

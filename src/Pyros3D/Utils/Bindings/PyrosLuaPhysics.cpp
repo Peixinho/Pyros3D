@@ -939,30 +939,46 @@ namespace p3d {
 			},
 			"wheel", [](LuaVehicle &v, int i, sol::this_state ts) {
 				sol::state_view lv(ts);
-				sol::table t = lv.create_table();
+				sol::table t = lv.create_table(0, 24);
 				if (!Sim(v)) return t;
+				// (the table made at its size and filled by hand: read for every wheel of every car each frame, grown field by field
+				// it was a good part of what the scripts' housekeeping then had to clear away)
+				lua_State* L = lv.lua_state();
+				const auto num = [L](const char* k, const f32 x) { lua_pushnumber(L, (lua_Number)x); lua_setfield(L, -2, k); };
+				const auto flag = [L](const char* k, const bool x) { lua_pushboolean(L, x); lua_setfield(L, -2, k); };
+				const auto whole = [L](const char* k, const lua_Integer x) { lua_pushinteger(L, x); lua_setfield(L, -2, k); };
+				t.push();
 				const VehicleWheelState &w = Sim(v)->GetWheel((uint32)i);
-				t["suspension"] = w.suspension; t["steer"] = w.steer; t["spin"] = w.spin; t["angularVelocity"] = w.angularVelocity;
-				t["load"] = w.load; t["slipRatio"] = w.slipRatio; t["slipAngle"] = w.slipAngle;
-				t["longitudinalForce"] = w.longitudinalForce; t["lateralForce"] = w.lateralForce;
-				t["surfaceTemperature"] = w.surfaceTemperature; t["coreTemperature"] = w.coreTemperature; t["grip"] = w.grip;
-				t["contact"] = w.contact; t["surface"] = w.surface; t["contactPoint"] = w.contactPoint; t["brakeTorque"] = w.brakeTorque;
+				num("suspension", w.suspension); num("steer", w.steer); num("spin", w.spin); num("angularVelocity", w.angularVelocity);
+				num("load", w.load); num("slipRatio", w.slipRatio); num("slipAngle", w.slipAngle);
+				num("longitudinalForce", w.longitudinalForce); num("lateralForce", w.lateralForce);
+				num("surfaceTemperature", w.surfaceTemperature); num("coreTemperature", w.coreTemperature); num("grip", w.grip);
+				flag("contact", w.contact); whole("surface", (lua_Integer)w.surface); t["contactPoint"] = w.contactPoint; num("brakeTorque", w.brakeTorque);
 				// (also as numbers: a Vec3 put in a plain table came back to scripts as a function)
-				t["cx"] = w.contactPoint.x; t["cy"] = w.contactPoint.y; t["cz"] = w.contactPoint.z;
+				num("cx", w.contactPoint.x); num("cy", w.contactPoint.y); num("cz", w.contactPoint.z);
+				lua_pop(L, 1);
 				return t;
 			},
 			"telemetry", [](LuaVehicle &v, sol::this_state ts) {
 				sol::state_view lv(ts);
-				sol::table t = lv.create_table();
+				sol::table t = lv.create_table(0, 24);
 				if (!Sim(v)) return t;
+				// (the table made at its size and filled by hand: read for every wheel of every car each frame, grown field by field
+				// it was a good part of what the scripts' housekeeping then had to clear away)
+				lua_State* L = lv.lua_state();
+				const auto num = [L](const char* k, const f32 x) { lua_pushnumber(L, (lua_Number)x); lua_setfield(L, -2, k); };
+				const auto flag = [L](const char* k, const bool x) { lua_pushboolean(L, x); lua_setfield(L, -2, k); };
+				const auto whole = [L](const char* k, const lua_Integer x) { lua_pushinteger(L, x); lua_setfield(L, -2, k); };
+				t.push();
 				const VehicleTelemetry &m = Sim(v)->GetTelemetry();
-				t["speed"] = m.speed; t["rpm"] = m.rpm; t["gear"] = m.gear; t["shifting"] = m.shifting;
-				t["throttle"] = m.throttle; t["brake"] = m.brake; t["clutch"] = m.clutch; t["steer"] = m.steerInput;
-				t["steeringWheelAngle"] = m.steeringWheelAngle;
-				t["ax"] = m.acceleration.x; t["ay"] = m.acceleration.y; t["az"] = m.acceleration.z;
-				t["abs"] = m.absActive; t["absValveFront"] = m.absValveFront; t["absValveRear"] = m.absValveRear; t["absDumps"] = m.absDumps; t["tc"] = m.tcActive; t["limiter"] = m.limiter; t["ffb"] = m.ffb; t["ffbRumble"] = m.ffbRumble;
-				t["aligningTorque"] = m.aligningTorque; t["downforce"] = m.downforce; t["drag"] = m.drag;
-				t["engineTorque"] = m.engineTorque; t["fuelCut"] = m.fuelCut;
+				num("speed", m.speed); num("rpm", m.rpm); whole("gear", (lua_Integer)m.gear); flag("shifting", m.shifting);
+				num("throttle", m.throttle); num("brake", m.brake); num("clutch", m.clutch); num("steer", m.steerInput);
+				num("steeringWheelAngle", m.steeringWheelAngle);
+				num("ax", m.acceleration.x); num("ay", m.acceleration.y); num("az", m.acceleration.z);
+				flag("abs", m.absActive); num("absValveFront", m.absValveFront); num("absValveRear", m.absValveRear); whole("absDumps", (lua_Integer)m.absDumps); flag("tc", m.tcActive); flag("limiter", m.limiter); num("ffb", m.ffb); num("ffbRumble", m.ffbRumble);
+				num("aligningTorque", m.aligningTorque); num("downforce", m.downforce); num("drag", m.drag);
+				num("engineTorque", m.engineTorque); flag("fuelCut", m.fuelCut);
+				lua_pop(L, 1);
 				return t;
 			},
 			"ffb", [](LuaVehicle &v) { return Sim(v) ? Sim(v)->GetTelemetry().ffb : 0.f; },

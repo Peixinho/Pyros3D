@@ -881,6 +881,11 @@ namespace p3d {
 			for (size_t i = 0; i < m_vehicles.size(); ++i)
 				StepVehicle(m_vehicles[i], fixed);
 
+			// (what they look up in the world first, all at once: AddStepPrepare)
+			if (!m_stepPrepares.empty())
+				JobSystem::Instance().ParallelFor((uint32)m_stepPrepares.size(), 1, [this](uint32 begin, uint32 end) {
+					for (uint32 i = begin; i < end; i++) if (m_stepPrepares[i].fn) m_stepPrepares[i].fn(); });
+
 			// Per-step callbacks (a car's tyres and springs): their forces act on this step.
 			if (!m_stepCallbacks.empty())
 			{
@@ -1902,6 +1907,19 @@ namespace p3d {
 	{
 		for (size_t i = 0; i < m_stepCallbacks.size(); ++i)
 			if (m_stepCallbacks[i].id == id) { m_stepCallbacks.erase(m_stepCallbacks.begin() + (std::ptrdiff_t)i); return; }
+	}
+
+	uint32 Box3DPhysics::AddStepPrepare(const std::function<void()> &fn)
+	{
+		StepPrepare c; c.id = m_nextStepCallback++; c.fn = fn;
+		m_stepPrepares.push_back(c);
+		return c.id;
+	}
+
+	void Box3DPhysics::RemoveStepPrepare(const uint32 id)
+	{
+		for (size_t i = 0; i < m_stepPrepares.size(); ++i)
+			if (m_stepPrepares[i].id == id) { m_stepPrepares.erase(m_stepPrepares.begin() + (std::ptrdiff_t)i); return; }
 	}
 
 	namespace {

@@ -183,10 +183,6 @@ namespace p3d {
 		return width;
 	}
 
-	std::map<char, glyph_properties> Font::GetGlyphs()
-	{
-		return glyphs;
-	}
 
 	void Font::CreateText(const std::string& utf8)
 	{

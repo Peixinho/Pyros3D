@@ -221,6 +221,11 @@ namespace p3d {
 		// for RemoveStepCallback.
 		virtual uint32 AddStepCallback(const std::function<void(f32)> &fn) { return 0; }
 		virtual void RemoveStepCallback(const uint32 id) {}
+		// What a step callback needs to look up in the world first (its rays), done before any of them: all of these at once,
+		// on the job system's threads - so they may only read the world, and write what is their own. Every car of a field
+		// felt for the road under its wheels one after the other, a fifth of a race's main thread.
+		virtual uint32 AddStepPrepare(const std::function<void()> &fn) { return 0; }
+		virtual void RemoveStepPrepare(const uint32 id) {}
 
 		// The ray of RayCast, passing through every shape of `ignore`'s body
 		// (a wheel feeling for the road from inside its own car).

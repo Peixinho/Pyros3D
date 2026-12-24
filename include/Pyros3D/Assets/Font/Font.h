@@ -139,7 +139,7 @@ namespace p3d {
 		f32 GetAscender() const { return ascender; }
 		f32 GetDescender() const { return descender; }
 
-		std::map<char, glyph_properties> GetGlyphs();
+		const std::map<char, glyph_properties> &GetGlyphs() const { return glyphs; }     // (as they are: a text asked for a copy of them all for each letter it laid)
 		// Text arrives as UTF-8 and a glyph here is one byte: this is the
 		// string with every character from U+0080 to U+00FF as its one
 		// Latin-1 byte (the accented letters of Portuguese, Spanish, French,
