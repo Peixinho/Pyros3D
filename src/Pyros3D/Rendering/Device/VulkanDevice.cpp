@@ -350,6 +350,10 @@ namespace p3d { namespace gfx {
 			void Submit(CommandList* const* l, uint32_t count) override;
 			Texture AcquireBackbuffer() override;
 			void Present() override;
+			void PacePresent();
+			void SetFramePacing(const bool on) override { pacing = on; }
+			std::atomic<bool> pacing{ false };
+			std::chrono::steady_clock::time_point lastReady, lastShown; double paceMs = 0.0, lastGap = 0.0;
 			void ResizeSurface(uint32_t w, uint32_t h) override { if (w == width && h == height) return; width = w; height = h; vkDeviceWaitIdle(device); CreateSwapchain(); }
 			void SetVSync(bool on) override { if (on == vsync) return; vsync = on; vkDeviceWaitIdle(device); CreateSwapchain(); }
 			bool VSync() const override { return vsync; }
@@ -1957,6 +1961,37 @@ namespace p3d { namespace gfx {
 			Texture h; h.id = swapTextures[imageIndex]; return h;
 		}
 
+		// Frames shown evenly apart. A game's frames do not cost the same - a mirror drawn in one and not the next - and shown
+		// as each was ready they came 5, 5, 9 ms apart: read as a stutter however many there are a second. One that is early
+		// waits here for its turn, the average interval after the last (a little less, so that it only ever follows the game's
+		// own pace); the next is being made meanwhile, on the game's thread. Only on a render thread, where nothing is held
+		// up by it. PYROS_NO_PACING: none
+		void VulkanDevice::PacePresent()
+		{
+			static const bool off = getenv("PYROS_NO_PACING") != NULL;
+			typedef std::chrono::steady_clock Clock;
+			const Clock::time_point ready = Clock::now();
+			const double gap = std::chrono::duration<double, std::milli>(ready - lastReady).count();
+			lastReady = ready;
+			if (gap > 60.0 || gap <= 0.0) { paceMs = 0.0; lastShown = ready; return; }     // (a load, a stall: from here again)
+			paceMs = paceMs <= 0.0 ? gap : paceMs + (std::min(gap, paceMs * 2.0) - paceMs) * 0.06;
+			if (!off && pacing)
+			{
+				const Clock::time_point turn = lastShown + std::chrono::microseconds((long long)(paceMs * 0.975 * 1000.0));
+				// (never held long: half a frame, 6 ms)
+				const Clock::time_point most = ready + std::chrono::microseconds((long long)(std::min(paceMs * 0.5, 6.0) * 1000.0));
+				const Clock::time_point until = std::min(turn, most);
+				while (Clock::now() < until) std::this_thread::yield();
+			}
+			const Clock::time_point shown = Clock::now();
+			const double d = std::chrono::duration<double, std::milli>(shown - lastShown).count();
+			{
+				std::lock_guard<std::mutex> l(statsMutex);
+				if (lastGap > 0.0) { stats.shownFrames++; stats.shownUneven += std::fabs(d - lastGap); if (std::fabs(d - lastGap) > 0.35 * paceMs) stats.shownJerks++; }
+			}
+			lastGap = d; lastShown = shown;
+		}
+
 		void VulkanDevice::Present()
 		{
 			FrameProfiler::Instance().Counter("GPU.uploads", (double)stagedUploads); stagedUploads = 0;
@@ -1968,6 +2003,7 @@ namespace p3d { namespace gfx {
 			pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &renderDone[imageIndex];
 			pi.swapchainCount = 1; pi.pSwapchains = &swapchain; pi.pImageIndices = &imageIndex;
 			VkResult r;
+			PacePresent();
 			{
 				const std::chrono::steady_clock::time_point p0 = std::chrono::steady_clock::now();
 				std::lock_guard<std::mutex> lk(recordMutex); r = vkQueuePresentKHR(queue, &pi);

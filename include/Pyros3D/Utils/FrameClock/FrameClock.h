@@ -45,9 +45,13 @@ namespace p3d {
 			if (count < Window) count++;
 			f64 sum = 0.0;
 			for (int i = 0; i < count; i++) sum += steps[i];
-			paced += sum / count;
-			paced += (nowSeconds - paced) * 0.08;
-			if (paced > nowSeconds) paced = nowSeconds;      // never ahead of the real clock
+			// (it may stand a little ahead of the real one: held at it, every short frame after a long one cut the average
+			// short and the unevenness went straight through - a car at 200 km/h drawn 13 cm off its way once or twice a
+			// second at 145 frames a second. A frame and a half ahead at most)
+			const f64 mean = sum / count;
+			paced += mean;
+			paced += (nowSeconds - paced) * 0.03;
+			if (paced > nowSeconds + mean * 1.5) paced = nowSeconds + mean * 1.5;
 		}
 		// Counted from the first tick, not from whenever the clock that feeds
 		// this one began. A performance counter starts when the machine
@@ -58,7 +62,7 @@ namespace p3d {
 		f64 Seconds() const { return paced - origin; }
 
 	private:
-		enum { Window = 10 };
+		enum { Window = 20 };
 		bool started;
 		f64 origin, raw, paced;
 		f64 steps[Window];

@@ -256,6 +256,9 @@ namespace p3d { namespace gfx {
 		uint64_t drawDataBytes = 0;
 		uint32_t pipelinesPending = 0;      // still compiling (their draws skipped)
 		uint32_t pipelinesFinished = 0;     // became ready during the frame
+		// How evenly the frames were shown, since the start: how many, the sum of how much each interval differed from the
+		// one before (ms), and how many differed by more than a third of a frame - a jerk the eye sees
+		uint64_t shownFrames = 0, shownJerks = 0; double shownUneven = 0.0;
 	};
 
 	class Device {
@@ -268,6 +271,8 @@ namespace p3d { namespace gfx {
 		// How far past SDR white the screen shows now (1: an SDR picture). More than 1 only with an HDR backbuffer
 		// (PYROS_HDR=1, on a display with headroom - Metal's EDR): the tonemap then lets highlights reach it
 		virtual float OutputHeadroom() const { return 1.f; }
+		// Frames shown evenly apart: one ready early waits its turn (with a render thread - it does not hold the game up)
+		virtual void SetFramePacing(const bool) {}
 		// A texture's pixels - its first mip and layer - into `out`, rows tightly packed, as its format stores them (BGRA
 		// for a BGRA one). Waits: the work submitted before it, this frame's too, is done first. For an editor's picking,
 		// thumbnails, bakes and screenshots - not for every frame. False for a format of no plain texel size (a depth

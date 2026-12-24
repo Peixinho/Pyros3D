@@ -377,6 +377,7 @@ namespace p3d {
 		static uint32 GetTextureMipSkip();
 
 		const gfx::FrameStats &Stats() const { return device->LastFrameStats(); }
+		void SetFramePacing(const bool on) { device->SetFramePacing(on); }
 	private:
 		bool threaded = false, workerQuit = false, workerBusy = false;
 		std::thread worker; std::mutex workerMutex; std::condition_variable workerWake, workerDone;

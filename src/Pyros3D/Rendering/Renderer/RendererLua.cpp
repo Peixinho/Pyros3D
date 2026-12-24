@@ -48,6 +48,10 @@ namespace p3d {
 			// (what the last frame cost the GPU, pass by pass - the heaviest twelve: a game's own performance report from
 			// the machine it is slow on)
 			"setLocalShadowLimit", [](SceneRenderer &r, float reach, int most) { r.SetLocalShadowLimit(reach, (uint32)std::max(most, 0)); },
+			// renderer:setFramePacing(on): frames shown evenly apart. renderer:shown(): how many frames were shown, the ms by
+			// which each interval differed from the one before, summed, and how many by over a third of a frame - since the start
+			"setFramePacing", [](SceneRenderer &r, const bool on) { r.SetFramePacing(on); },
+			"shown", [](SceneRenderer &r) { const gfx::FrameStats &s = r.Stats(); return std::make_tuple((f64)s.shownFrames, s.shownUneven, (f64)s.shownJerks); },
 			// renderer:gpuPasses(): { ["Scene"] = ms, ["Scene view/Scene"] = ms, ... } of the newest frame the GPU has finished -
 			// every view's, a second one's under its name -, and that frame's number (the same again: nothing new)
 			"gpuPasses", [](SceneRenderer &r, sol::this_state ts) {
