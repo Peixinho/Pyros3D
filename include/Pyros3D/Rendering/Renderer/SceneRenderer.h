@@ -396,6 +396,7 @@ namespace p3d {
 	private:
 		struct MeshGpu
 		{
+			std::vector<GeometryBuffer*> from;     // (the buffers it was read from: its entries in bufferUsers, taken out when it is read anew)
 			gfx::Buffer vertices, indices;
 			uint32 indexCount = 0;
 			uint64 revision = ~0ull;            // (ContentRevision of what it was made of)
@@ -422,6 +423,7 @@ namespace p3d {
 		// (which geometries each buffer is of - noted as their GPU meshes are made - and how far GeometryBuffer's writes
 		// have been read: each gather marks the geometries of the buffers written since)
 		std::unordered_map<GeometryBuffer*, std::vector<IGeometry*> > bufferUsers;
+		void ForgetBuffers(IGeometry* g, MeshGpu &m);
 		uint64 writtenRead = 0, contentScan = 0, contentLostAt = 0;
 		void NoteBuffersWritten();
 		struct PipelineKey

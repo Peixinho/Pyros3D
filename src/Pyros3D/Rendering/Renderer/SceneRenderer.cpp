@@ -6286,6 +6286,19 @@ namespace p3d {
 		return left;
 	}
 
+	// (by address alone: the buffers may be gone)
+	void SceneRenderer::ForgetBuffers(IGeometry* g, MeshGpu &m)
+	{
+		for (GeometryBuffer* b : m.from)
+		{
+			const std::unordered_map<GeometryBuffer*, std::vector<IGeometry*> >::iterator u = bufferUsers.find(b);
+			if (u == bufferUsers.end()) continue;
+			u->second.erase(std::remove(u->second.begin(), u->second.end(), g), u->second.end());
+			if (u->second.empty()) bufferUsers.erase(u);
+		}
+		m.from.clear();
+	}
+
 	SceneRenderer::MeshGpu* SceneRenderer::MeshFor(IGeometry* g)
 	{
 		if (shareFrom) return shareFrom->MeshFor(g);     // (the meshes of the view it is drawn beside: SetShareFrom)
@@ -6294,6 +6307,7 @@ namespace p3d {
 		if (m.geometryId != g->GetInstanceID())
 		{
 			for (gfx::Buffer b : { m.vertices, m.indices, m.colors, m.skin, m.sided, m.chunked }) if (b) device->Destroy(b);
+			ForgetBuffers(g, m);
 			m = MeshGpu();
 			m.geometryId = g->GetInstanceID();
 		}
@@ -6371,7 +6385,11 @@ namespace p3d {
 		m.revision = content;
 		// (its buffers: whose writes say this geometry has changed)
 		{
-			auto note = [&](GeometryBuffer* b) { if (!b) return; std::vector<IGeometry*> &u = bufferUsers[b]; if (std::find(u.begin(), u.end(), g) == u.end()) u.push_back(g); };
+			// (those it was read from before are let go first: a HUD's text, rewritten, has new ones each time, and theirs were
+			// never taken out - on Windows a thousand new addresses a second, and the table's every doubling a frame held up,
+			// twice as long each time: 16, 42, 77, 172 ms)
+			ForgetBuffers(g, m);
+			auto note = [&](GeometryBuffer* b) { if (!b) return; std::vector<IGeometry*> &u = bufferUsers[b]; if (std::find(u.begin(), u.end(), g) == u.end()) { u.push_back(g); m.from.push_back(b); } };
 			for (AttributeArray* aa : g->Attributes) if (aa) note(aa->PackedBuffer());
 			note(g->IndexBuffer);
 		}
