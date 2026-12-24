@@ -523,7 +523,8 @@ namespace p3d {
 		// is what makes calling it from several components idempotent.
 		virtual void Update(const f64 time = 0);
 		// (only while an animation is bound to it: see Update())
-		virtual bool NeedsUpdate() const { return activeSkeletonAnimation != NULL || activeTextureAnimation != NULL; }
+		// (one posed only while it is seen - SetAnimateWhenUnseen(false) - and switched off: neither posed nor walked)
+		virtual bool NeedsUpdate() const { return (activeSkeletonAnimation != NULL || activeTextureAnimation != NULL) && (active || animateWhenUnseen); }
 		virtual void Destroy() {}
 		virtual void Unregister(SceneGraph* Scene);
 

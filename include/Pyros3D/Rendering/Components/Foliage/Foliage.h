@@ -212,6 +212,8 @@ namespace p3d {
 		std::vector<Layer> layers;
 		struct Retired { std::shared_ptr<GameObject> object; uint32 updatesLeft; };
 		std::vector<Retired> retired;
+		// (what the amounts were last worked out for: Update)
+		uint32 workedBlocks = ~0u; Vec3 workedBase, workedFor; f32 workedReach = 0.f, workedQuality = 0.f;
 	};
 
 }

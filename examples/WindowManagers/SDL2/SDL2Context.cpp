@@ -234,9 +234,10 @@ namespace p3d {
         PyrosGamepad::Init();
         PyrosJoystick::Init();
         // (the force feedback the game asked for last frame goes out first)
-        PyrosJoystick::Pump();
+        { PYROS_PROFILE_SCOPE("Input.Force"); PyrosJoystick::Pump(); }
         SDL_Event sdl_event;
         InputManager::BeginTouchFrame();
+        PYROS_PROFILE_SCOPE("Input.Events");
         while (SDL_PollEvent(&sdl_event) > 0)
         {
             if (PyrosJoystick::HandleEvent(sdl_event))

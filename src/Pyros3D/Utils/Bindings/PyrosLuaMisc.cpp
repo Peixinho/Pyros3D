@@ -132,6 +132,39 @@ namespace p3d {
 			}
 			open.push_back(o);
 		}
+		// PYROS_LUA_SAMPLE=1: where the scripts' own instructions are run - every thousandth looked at, by function and by
+		// line. (Timing every call makes a function of many small calls look dear; this costs next to nothing.) Printed
+		// every twenty seconds: thousands of instructions a frame
+		std::map<std::string, uint64> g_luaAtFn, g_luaAtLine;
+		void LuaSampleHook(lua_State* L, lua_Debug* ar)
+		{
+			if (!lua_getinfo(L, "Sl", ar)) return;
+			const char* file = ar->short_src; for (const char* c = ar->short_src; *c; c++) if (*c == '/') file = c + 1;
+			char key[160]; snprintf(key, sizeof(key), "%s:%d", file, ar->linedefined); g_luaAtFn[key]++;
+			snprintf(key, sizeof(key), "%s:%d", file, ar->currentline); g_luaAtLine[key]++;
+		}
+		void LuaSampleTick(lua_State* L)
+		{
+			static const bool on = std::getenv("PYROS_LUA_SAMPLE") != NULL;
+			if (!on) return;
+			static std::map<lua_State*, bool> hooked; static uint64 frames = 0;
+			static std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
+			if (!hooked[L]) { hooked[L] = true; lua_sethook(L, LuaSampleHook, LUA_MASKCOUNT, 1000); }
+			frames++;
+			if (std::chrono::duration<f64>(std::chrono::steady_clock::now() - last).count() < 20.0) return;
+			last = std::chrono::steady_clock::now();
+			for (int k = 0; k < 2; k++)
+			{
+				std::map<std::string, uint64> &m = k ? g_luaAtLine : g_luaAtFn;
+				std::vector<std::pair<uint64, std::string> > top; uint64 total = 0;
+				for (std::map<std::string, uint64>::iterator i = m.begin(); i != m.end(); ++i) { top.push_back(std::make_pair(i->second, i->first)); total += i->second; }
+				std::sort(top.rbegin(), top.rend());
+				fprintf(stderr, "[lua sample] %.1f thousand instructions a frame, by %s:\n", (f64)total / (f64)frames, k ? "line" : "function");
+				for (size_t i = 0; i < top.size() && i < 40; i++) fprintf(stderr, "[lua sample]   %5.1f%%  %s\n", 100.0 * top[i].first / total, top[i].second.c_str());
+				m.clear();
+			}
+			frames = 0;
+		}
 		void LuaProfileTick(lua_State* L)
 		{
 			static const bool on = std::getenv("PYROS_LUA_PROFILE") != NULL;
@@ -217,7 +250,7 @@ namespace p3d {
 
 	void LuaCollectWithinBudget(sol::state* lua, const f64 budgetMs)
 	{
-		if (lua != NULL) LuaProfileTick(lua->lua_state());
+		if (lua != NULL) { LuaProfileTick(lua->lua_state()); LuaSampleTick(lua->lua_state()); }
 		static const bool automatic = []() { const char* v = std::getenv("PYROS_LUA_GC"); return v != NULL && std::string(v) == "auto"; }();
 		if (lua == NULL) return;
 		// (this is the scripts' once-a-frame housekeeping: what they have

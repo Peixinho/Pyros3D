@@ -278,6 +278,7 @@ namespace p3d {
 
 	void FoliageComponent::Regrow(const HeightfieldData &ground, const int32 layerIndex)
 	{
+		workedBlocks = ~0u;
 		GameObject* owner = GetOwner();
 		for (size_t l = 0; l < layers.size(); l++)
 		{
@@ -319,6 +320,13 @@ namespace p3d {
 		GameObject* owner = GetOwner();
 		if (!owner) return;
 		const Vec3 base = owner->GetWorldPosition();
+		// (worked out again once the eye has moved enough to tell: a metre or so for grass at its feet, a fiftieth of the
+		// way for a field far off. A circuit's hundreds of patches each did it all, every frame)
+		uint32 blocks = 0; for (size_t l = 0; l < layers.size(); l++) blocks += (uint32)layers[l].blocks.size();
+		const f32 quality = g_foliageReach + 1000.f * g_foliageAmount + (g_thinning ? 0.5f : 0.f) + 0.01f * DirectionalLight::SunShadowReach();
+		if (blocks == workedBlocks && base == workedBase && workedFor.distanceSQR(g_viewer) < workedReach * workedReach && workedQuality == quality) return;
+		workedBlocks = blocks; workedBase = base; workedFor = g_viewer; workedQuality = quality;
+		f32 nearest = 1e9f;
 		for (size_t l = 0; l < layers.size(); l++)
 		{
 			Layer &layer = layers[l];
@@ -334,6 +342,7 @@ namespace p3d {
 				// many nearer as further than that - and those left grown to
 				// cover what the others did: wider more than taller, so that a
 				// field far off does not stand higher than one near.)
+				nearest = std::min(nearest, d);
 				const f32 kept = ThinningAt(layer.spec, d + half);
 				const f32 dens = DensityAt(layer.spec, d);
 				// (to the fraction: the plant at the edge of the count dissolves by it rather than vanishing -
@@ -355,6 +364,7 @@ namespace p3d {
 				else rc->DisableCastShadows();
 			}
 		}
+		workedReach = std::max(0.6f, nearest * 0.02f);
 	}
 
 	// ---- pressing (Press / Unpress) ----

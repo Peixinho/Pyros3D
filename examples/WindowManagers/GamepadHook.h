@@ -18,6 +18,10 @@
 #ifndef PYROS_GAMEPADHOOK_H
 #define PYROS_GAMEPADHOOK_H
 
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <Pyros3D/Core/InputManager/InputManager.h>
 #include <SDL2/SDL.h>
 
@@ -145,9 +149,18 @@ namespace PyrosJoystick {
 		Sint16 sent = 0;
 		Uint32 lastRun = 0;
 	};
+	// The forces go out on a thread of their own: a wheel's effect is changed over USB, and the call waits for it - most of
+	// a millisecond of every frame on the game's thread. The game leaves the newest level here; the thread sends it.
+	// (A device opened or closed: under `use`, so never while it is being sent to.) PYROS_FORCE_ON_FRAME: as it was
 	struct State {
 		Device dev[p3d::InputManager::MaxJoysticks];
 		bool started = false;
+		std::atomic<int> level[p3d::InputManager::MaxJoysticks];
+		std::mutex use, wait; std::condition_variable wake;
+		bool asked = false, stop = false;
+		std::thread sender;
+		State() { for (auto &l : level) l = 0; }
+		~State() { { std::lock_guard<std::mutex> l(wait); stop = true; } wake.notify_one(); if (sender.joinable()) sender.join(); }
 	};
 	inline State &Get() { static State s; return s; }
 
@@ -213,6 +226,7 @@ namespace PyrosJoystick {
 
 	inline void Close(Device &d)
 	{
+		std::lock_guard<std::mutex> l(Get().use);
 		if (d.haptic) { if (d.effect >= 0) SDL_HapticStopEffect(d.haptic, d.effect); SDL_HapticClose(d.haptic); }
 		if (d.stick) SDL_JoystickClose(d.stick);
 		d = Device();
@@ -292,16 +306,16 @@ namespace PyrosJoystick {
 		}
 	}
 
-	// Once a frame, after the events: the force each device was asked for.
-	inline void Pump()
+	// each device's force sent, where it changed
+	inline void Send()
 	{
 		State &s = Get();
+		std::lock_guard<std::mutex> l(s.use);
 		for (int i = 0; i < (int)p3d::InputManager::MaxJoysticks; i++)
 		{
 			Device &d = s.dev[i];
 			if (d.haptic == NULL || d.effect < 0) continue;
-			const p3d::f32 f = p3d::InputManager::GetJoystickForce((p3d::uint32)i);
-			const Sint16 level = (Sint16)(f * 32767.f);
+			const Sint16 level = (Sint16)s.level[i].load();
 			// (some DirectInput drivers drop a running effect - focus lost, the wheel's own software: start it again now and then)
 			const Uint32 now = SDL_GetTicks();
 			if (now - d.lastRun > 2000) { SDL_HapticRunEffect(d.haptic, d.effect, 1); d.lastRun = now; d.sent = (Sint16)(level + 1); }
@@ -309,6 +323,33 @@ namespace PyrosJoystick {
 			d.def.constant.level = level;
 			if (SDL_HapticUpdateEffect(d.haptic, d.effect, &d.def) == 0) d.sent = level;
 		}
+	}
+
+	// Once a frame, after the events: the force each device was asked for.
+	inline void Pump()
+	{
+		State &s = Get();
+		bool any = false;
+		for (int i = 0; i < (int)p3d::InputManager::MaxJoysticks; i++)
+		{
+			if (s.dev[i].haptic == NULL || s.dev[i].effect < 0) continue;     // (opened and closed on this thread)
+			s.level[i] = (int)(p3d::InputManager::GetJoystickForce((p3d::uint32)i) * 32767.f); any = true;
+		}
+		if (!any) return;
+		static const bool here = SDL_getenv("PYROS_FORCE_ON_FRAME") != NULL;
+		if (here) { Send(); return; }
+		if (!s.sender.joinable()) s.sender = std::thread([&s]() {
+			std::unique_lock<std::mutex> l(s.wait);
+			while (!s.stop)
+			{
+				s.wake.wait(l, [&s]() { return s.asked || s.stop; });
+				if (s.stop) break;
+				s.asked = false;
+				l.unlock(); Send(); l.lock();
+			}
+		});
+		{ std::lock_guard<std::mutex> l(s.wait); s.asked = true; }
+		s.wake.notify_one();
 	}
 
 }

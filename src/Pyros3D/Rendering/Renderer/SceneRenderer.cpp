@@ -3893,11 +3893,14 @@ namespace p3d {
 		PYROS_PROFILE_SCOPE("R.Occlusion");
 		if (!scene || projection.m[15] != 0.f) return;     // (perspective views only)
 		const Vec3 eye = view.cameraWorld.GetTranslation();
-		const bool byGround = TerrainOcclusion::GetEnabled() && terrainOcclusion.Update(scene, eye);
 		// (resting where it does not pay: thirty frames hiding under kWorth triangles, it looks only every fifteenth - and
 		// not again while the view stays where it was)
 		static const uint32 kWorth = 50000, kQuietFrames = 30, kRestEvery = 15;
 		occlusionTick++;
+		// (the ground's horizon the same: on a circuit it was worked out and every item asked of it each frame, 0.4 ms of
+		// them, to hide next to nothing)
+		const bool groundResting = groundQuiet >= kQuietFrames && (occlusionTick % kRestEvery) != 0;
+		const bool byGround = !groundResting && TerrainOcclusion::GetEnabled() && terrainOcclusion.Update(scene, eye);
 		bool resting = occlusionQuiet >= kQuietFrames && (occlusionTick % kRestEvery) != 0;
 		const Vec3 along = (view.cameraWorld * Vec4(0.f, 0.f, -1.f, 0.f)).xyz().normalize();
 		if (occlusionQuiet >= kQuietFrames && !resting)
@@ -3938,7 +3941,7 @@ namespace p3d {
 			FrameProfiler::Instance().Counter("Occlusion.Occluders", (f64)occlusionBuffer.OccludersDrawn());
 		}
 		if (!byOccluders && !byGround) return;
-		uint32 hidden = 0; uint64 hiddenTris = 0;
+		uint32 hidden = 0; uint64 hiddenTris = 0, groundTris = 0;
 		for (DrawItem &it : items)
 		{
 			if (!it.visible || it.transparent || it.radius <= 0.f || it.movesItself || !it.mesh) continue;
@@ -3957,6 +3960,7 @@ namespace p3d {
 					known.first = it.center;
 				}
 				gone = !known.second;
+				if (gone && it.mesh->Geometry) groundTris += it.mesh->Geometry->GetIndexData().size() / 3 * std::max<uint32>(1u, it.instanceCount);
 			}
 			if (!gone) continue;
 			it.visible = false; hidden++;
@@ -3966,6 +3970,7 @@ namespace p3d {
 		FrameProfiler::Instance().Counter("Occlusion.Hidden", (f64)hidden);
 		FrameProfiler::Instance().Counter("Occlusion.HiddenTris", (f64)hiddenTris);
 		if (byOccluders) occlusionQuiet = hiddenTris >= kWorth ? 0 : occlusionQuiet + 1;
+		if (byGround) groundQuiet = groundTris >= kWorth ? 0 : groundQuiet + 1;
 	}
 
 	void SceneRenderer::ForgetRayTracing()

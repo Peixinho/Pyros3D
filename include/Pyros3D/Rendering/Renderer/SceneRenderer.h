@@ -646,7 +646,7 @@ namespace p3d {
 		// left out of this view: each renderer its own, from its own camera (a scope's view is another renderer)
 		void HideOccluded(SceneGraph* scene, const View &view, const Matrix &projection);
 		OcclusionBuffer occlusionBuffer; TerrainOcclusion terrainOcclusion;
-		uint32 occlusionTick = 0, occlusionQuiet = 0; size_t occlusionLookedAt = (size_t)-1;
+		uint32 occlusionTick = 0, occlusionQuiet = 0, groundQuiet = 0; size_t occlusionLookedAt = (size_t)-1;
 		Vec3 occlusionLookedFrom, occlusionLookedAlong;
 		std::unordered_map<RenderingComponent*, std::pair<Vec3, bool> > underGround;     // (its centre when asked, and the answer)
 		gfx::Buffer rtInstanceMaterials; uint64 rtInstanceMaterialsBytes = 0; uint32 rtInstanceCount = 0;

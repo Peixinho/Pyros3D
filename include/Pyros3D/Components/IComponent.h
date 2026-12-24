@@ -185,7 +185,7 @@ namespace p3d {
 
 		bool IsActive() { return active; }
 		void Disable() { const bool was = active; active = false; if (was && ChangesWhatIsDrawn()) SayDrawnChanged(); }
-		void Enable() { const bool was = active; active = true; if (!was && ChangesWhatIsDrawn()) SayDrawnChanged(); }
+		void Enable() { const bool was = active; active = true; if (!was) { WakeOwner(); if (ChangesWhatIsDrawn()) SayDrawnChanged(); } }
 		// Whether switching it on or off changes what is drawn - what a sprite
 		// batch over it keeps (RenderState): a component that draws meshes, yes.
 		virtual bool ChangesWhatIsDrawn() const { return false; }
