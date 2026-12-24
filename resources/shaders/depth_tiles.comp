@@ -11,7 +11,7 @@ layout(set = 0, binding = 0, std140) uniform DrawData
 } uTiles;
 layout(set = 1, binding = 1) uniform texture2D uDepth;
 layout(set = 1, binding = 2) uniform sampler uPointClamp;
-layout(set = 1, binding = 3, std430) writeonly buffer Tiles { mat4 viewProjection; vec4 size; float farthest[]; } uOut;
+layout(set = 1, binding = 3, std430) buffer Tiles { mat4 viewProjection; vec4 size; float farthest[]; } uOut;
 
 const int kTile = 16;
 
