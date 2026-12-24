@@ -1522,8 +1522,7 @@ end
 			}
 			return t;
 		});
-		return;
-#endif
+#else
 		store.set_function("read", [dir, safe](const std::string &name, sol::this_state ts) -> sol::object {
 			Writer().Drain();
 			sol::state_view L(ts);
@@ -1631,6 +1630,7 @@ end
 			for (size_t i = 0; i < names.size(); i++) t[i + 1] = names[i];
 			return t;
 		});
+#endif
 	}
 
 } // namespace p3d
