@@ -278,6 +278,7 @@ namespace p3d { namespace gfx {
 			// profiling
 			std::atomic<uint32_t> cDraws{ 0 }, cSkipped{ 0 }, cPipelines{ 0 }, cBindGroups{ 0 }, cDispatches{ 0 }, cFinished{ 0 }, cPending{ 0 }, cBuilt{ 0 };
 			uint32_t cacheSavedAt = 0, cacheFrames = 0; std::string cachePath;
+			std::thread cacheSaver; std::atomic<bool> cacheSaving{ false };     // (Present: the cache written out)
 			FrameStats stats, gpuStats; std::mutex statsMutex, timingMutex;
 
 			bool Init(const SurfaceSource &s);
@@ -978,6 +979,7 @@ namespace p3d { namespace gfx {
 
 		VulkanDevice::~VulkanDevice()
 		{
+			if (cacheSaver.joinable()) cacheSaver.join();
 			if (device) vkDeviceWaitIdle(device);
 			if (device) ReapShots(true);
 			for (Frame &f : frames) { for (std::function<void()> &r : f.retire) r(); f.retire.clear(); }     // (all done now)
@@ -2017,12 +2019,23 @@ namespace p3d { namespace gfx {
 			{
 				cacheFrames = 0;
 				const uint32_t built = cBuilt.load();
-				if (built != cacheSavedAt && cPending.load() == 0 && !cachePath.empty())
+				// (on a thread of its own - the cache may be read while pipelines are made and used: read from the driver and
+				// written to the disk here, it held the frame just shown, and so the next, 17 to 29 ms, each time something
+				// not seen before had come into the picture. How long it took goes to the log)
+				if (built != cacheSavedAt && cPending.load() == 0 && !cachePath.empty() && !cacheSaving.load())
 				{
 					cacheSavedAt = built;
-					const std::string tmpPath = cachePath + ".new";
-					SavePipelineCache(tmpPath);
-					remove(cachePath.c_str()); rename(tmpPath.c_str(), cachePath.c_str());
+					if (cacheSaver.joinable()) cacheSaver.join();     // (done: cacheSaving says so)
+					cacheSaving = true;
+					cacheSaver = std::thread([this, built]() {
+						const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+						const std::string tmpPath = cachePath + ".new";
+						SavePipelineCache(tmpPath);
+						remove(cachePath.c_str()); rename(tmpPath.c_str(), cachePath.c_str());
+						fprintf(stderr, "[vulkan] the pipelines kept on disk, %u built so far: %.1f ms, off the frame\n", built,
+							std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+						cacheSaving = false;
+					});
 				}
 			}
 		}
