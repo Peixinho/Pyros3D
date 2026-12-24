@@ -925,6 +925,68 @@ vec3 SkyTowardPoint(vec3 p)
 	return textureLod(sampler2D(uSkyView, uLinearClamp), vec2(suv.x, 1.0 - suv.y), 0.0).rgb;
 }
 
+// A field's blades lit (a material whose normals lean to the sky - SetWind's fourth): matte, thin, millions of them a
+// pixel or less wide - and the card shades four pixels for each one such a triangle covers. All a surface may be - its
+// maps, puddles, screen rays, probes, a highlight widened to its pixel, forty-eight taps of the sun's shadow - was worked
+// out for every one, to be thrown away by a blade that has none of it: with grass on the verges, a third of the frame.
+// What is left is what shows: the sun and its shadow, one tap, strewn a hand's width so its edge is a blade's; what comes
+// through from behind; the sky from all round; the lamps; the wet; the air between.
+#ifdef GRASS
+vec3 GrassLight(vec3 albedo, vec3 n, vec3 emission)
+{
+	vec3 v = ToEye(vWorldPosition);
+	float lean = clamp(uDraw.wind.w, 0.0, 1.0);
+	float rainUp = uFrame.weather.x > 0.0 ? uFrame.weather.x * smoothstep(0.2, 0.9, n.y) * RainExposure(vWorldPosition) : 0.0;
+	float wet = max(uDraw.wet.x, rainUp * 0.8 + (rainUp > 0.0 ? uFrame.weather.x * 0.15 : 0.0));
+	vec3 diffuse = albedo * mix(1.0, mix(0.55, 0.8, lean), min(wet, 1.0));
+	vec3 color = vec3(0.0);
+	if (uFrame.sunDirection.w > 0.0)
+	{
+		vec3 l = normalize(uFrame.sunDirection.xyz);
+		float turn = InterleavedGradientNoise(gl_FragCoord.xy) * 6.2831853;
+		float lit = uFrame.weather.y > 0.5
+			? textureLod(sampler2D(uAO, uMaterialSampler), gl_FragCoord.xy * uFrame.viewport.zw, 0.0).g
+			: SunShadowCheap(vWorldPosition + vec3(cos(turn), 0.0, sin(turn)) * 0.06, n);
+		lit *= CloudShadow(vWorldPosition);
+		float past = uDraw.normalRows[0].w > 0.0 ? SunShadowPast(vWorldPosition) : 0.0;
+		float into = pow(max(dot(-v, l), 0.0), 4.0) * 0.8 * (1.0 - 0.6 * lean), behind = max(dot(-n, l), 0.0) * 0.6;
+		color += uFrame.sunRadiance.rgb * lit * (max(dot(n, l), 0.0) * mix(1.0, 0.6, past) + uDraw.normalRows[0].w * (behind + into) * mix(1.0, 0.35, past)) / PI;
+	}
+	color *= diffuse;
+	// (the lamps near - a night's headlights: as every surface has them, with no shine)
+	if (uLights.count.x > 0u) color += AllLights(vWorldPosition, n, n, v, diffuse, vec3(0.0), 1.0, 0.0);
+	float ao = textureLod(sampler2D(uAO, uMaterialSampler), gl_FragCoord.xy * uFrame.viewport.zw, 0.0).r;
+	color *= mix(1.0, ao, clamp(uShadow.rain.z, 0.0, 1.0));
+	bool solved;
+	vec3 indirect = DDGIIrradiance(vWorldPosition, n, solved);
+	vec3 skyIrr = SkyIrradiance(n);
+	skyIrr += (kSkyFill - 1.0) * dot(skyIrr, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.05, 1.0, 0.9);
+	color += diffuse * (solved ? indirect : uFrame.frame.z > 0.5 ? skyIrr / PI : AmbientWithoutSky(n)) * ao + emission;
+	if (uFrame.sky.w > 0.0 || uFrame.haze.x > 0.0)
+	{
+		vec3 skyL = SkyTowardPoint(vWorldPosition);
+		if (uFrame.sky.w > 0.0) color = AerialPerspective(color, uFrame.cameraPosition.xyz, uFrame.sky.x, vWorldPosition, skyL, uFrame.sky.w);
+		float kept = exp(-HazeDepth(uFrame.cameraPosition.xyz, vWorldPosition));
+		color = color * kept + skyL * (1.0 - kept);
+	}
+	return color;
+}
+#endif
+
+#ifdef GRASS
+void main()
+{
+	if (InstanceDissolved(vFade, vLodCode, LodDither(gl_FragCoord.xy))) discard;
+	vec3 ng = normalize(vNormal);
+	// (its back lit as its face: mirrored through it, as main's below)
+	vec3 face = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));
+	if (dot(face, ToEye(vWorldPosition)) < 0.0) face = -face;
+	float away = dot(ng, face);
+	if (away < 0.0) ng = normalize(ng - 2.0 * away * face);
+	vec4 blade = texture(sampler2D(uBaseColorMap, uMaterialSampler), vTexcoord) * uDraw.baseColor * vTint;
+	outColor = vec4(GrassLight(blade.rgb, ng, uDraw.emission.rgb), 1.0);
+}
+#else
 void main()
 {
 	// (cut by the screen's lens - a gun at a scope looked through: not drawn within its glass - subsurface.w -1)
@@ -1399,3 +1461,4 @@ void main()
 	}
 	outColor = vec4(color, s.alpha >= 0.999 && uFrame.weather.z < 0.5 ? 1.0 - clamp(reflectShare, 0.0, 0.98) : s.alpha);
 }
+#endif     // (GRASS)

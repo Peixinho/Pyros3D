@@ -174,6 +174,14 @@ namespace p3d {
 #include "shaders/surface.frag.NOCUT.wgsl.inc"
 			;
 #endif
+		const uint32_t kSurfaceFragGrass[] = {
+#include "shaders/surface.frag.GRASS.inc"
+		};
+#if defined(PYROS_RENDERER_WGSL)
+		const char* const kSurfaceFragGrassWgsl =
+#include "shaders/surface.frag.GRASS.wgsl.inc"
+			;
+#endif
 		const uint32_t kShadowAlphaFrag[] = {
 #include "shaders/shadowalpha.frag.inc"
 		};
@@ -501,6 +509,15 @@ namespace p3d {
 #include "shaders/instance_cull.comp.wgsl.inc"
 			;
 #endif
+		const uint32_t kDepthTilesComp[] = {
+#include "shaders/depth_tiles.comp.inc"
+		};
+#if defined(PYROS_RENDERER_WGSL)
+		const char* const kDepthTilesCompWgsl =
+#include "shaders/depth_tiles.comp.wgsl.inc"
+			;
+#endif
+		const uint32 kDepthTile = 16;     // (depth_tiles.comp's: a tile of the picture, in pixels)
 		const uint32 kCullInstances = 256;     // (an instanced set this big or more culled on the GPU, instance by instance)
 		const uint32_t kPresentFrag[] = {
 #include "shaders/present.frag.inc"
@@ -1164,7 +1181,7 @@ namespace p3d {
 		if (velocityTex) device->Destroy(velocityTex);
 		if (skyViewClouded) device->Destroy(skyViewClouded);
 		device->Destroy(transmittance); device->Destroy(skyView); device->Destroy(skySH); device->Destroy(skySHPartial); device->Destroy(skyData);
-		for (gfx::BindGroup g : { depthGroup, gtaoGroup, aoBlurGroupH, aoBlurGroupV }) if (g) device->Destroy(g);
+		for (gfx::BindGroup g : { depthGroup, depthTilesGroup, gtaoGroup, aoBlurGroupH, aoBlurGroupV }) if (g) device->Destroy(g);
 		for (gfx::Texture t : { prepassDepth, aoA, aoB }) if (t) device->Destroy(t);
 		for (uint32 i = 0; i < kBloomLevels; i++) { if (bloom[i]) device->Destroy(bloom[i]); if (bloomDownGroup[i]) device->Destroy(bloomDownGroup[i]); if (bloomUpGroup[i]) device->Destroy(bloomUpGroup[i]); }
 		for (gfx::Texture t : { lum64, lum16, lum4, lum1, exposureTex[0], exposureTex[1] }) if (t) device->Destroy(t);
@@ -1201,6 +1218,7 @@ namespace p3d {
 			f.spirv = kDepthAlphaFrag; f.spirvWords = sizeof(kDepthAlphaFrag) / 4; PYROS_WGSL(f, kDepthAlphaFrag); f.debugName = "depthalpha.frag"; depthAlphaFS = device->CreateShader(f);
 			f.spirv = kAlphaCutFrag; f.spirvWords = sizeof(kAlphaCutFrag) / 4; PYROS_WGSL(f, kAlphaCutFrag); f.debugName = "alphacut.frag"; alphaCutFS = device->CreateShader(f);
 			f.spirv = kSurfaceFragNoCut; f.spirvWords = sizeof(kSurfaceFragNoCut) / 4; PYROS_WGSL(f, kSurfaceFragNoCut); f.debugName = "surface.frag (no cut)"; surfaceNoCutFS = device->CreateShader(f);
+			f.spirv = kSurfaceFragGrass; f.spirvWords = sizeof(kSurfaceFragGrass) / 4; PYROS_WGSL(f, kSurfaceFragGrass); f.debugName = "surface.frag (grass)"; surfaceGrassFS = device->CreateShader(f);
 		}
 		s.spirv = kShadowVertInstanced; s.spirvWords = sizeof(kShadowVertInstanced) / 4; PYROS_WGSL(s, kShadowVertInstanced); s.debugName = "shadow.vert (instanced)"; shadowInstVS = device->CreateShader(s);
 		s.spirv = kShadowVertAlpha; s.spirvWords = sizeof(kShadowVertAlpha) / 4; PYROS_WGSL(s, kShadowVertAlpha); s.debugName = "shadow.vert (alpha)"; shadowAlphaVS = device->CreateShader(s);
@@ -1248,6 +1266,8 @@ namespace p3d {
 			c.debugName = "fluid.comp"; fluidCS = device->CreateShader(c);
 			c.spirv = kInstanceCullComp; c.spirvWords = sizeof(kInstanceCullComp) / 4; PYROS_WGSL(c, kInstanceCullComp);
 			c.debugName = "instance_cull.comp"; instanceCullCS = device->CreateShader(c);
+			c.spirv = kDepthTilesComp; c.spirvWords = sizeof(kDepthTilesComp) / 4; PYROS_WGSL(c, kDepthTilesComp);
+			c.debugName = "depth_tiles.comp"; depthTilesCS = device->CreateShader(c);
 		}
 		s.spirv = kParticleFragHalf; s.spirvWords = sizeof(kParticleFragHalf) / 4; PYROS_WGSL(s, kParticleFragHalf); s.debugName = "particle.frag (half)"; particleHalfFS = device->CreateShader(s);
 		s.spirv = kParticleFragScreen; s.spirvWords = sizeof(kParticleFragScreen) / 4; PYROS_WGSL(s, kParticleFragScreen); s.debugName = "particle.frag (screen)"; particleScreenFS = device->CreateShader(s);
@@ -2285,7 +2305,39 @@ namespace p3d {
 		aoBlurPipeline = device->CreatePipeline(g);
 	}
 
-	void SceneRenderer::RecordDepthAndAO(gfx::CommandList* cl, SceneGraph* scene, const uint32 frameOffset)
+	// Whether this frame's big instanced sets are tested against its solid things' depth: there are some, and the picture is
+	// one worth it (PYROS_PLANT_OCCLUSION=0: never, to compare)
+	bool SceneRenderer::CullsByDepth() const
+	{
+		static const bool wanted = !(getenv("PYROS_PLANT_OCCLUSION") && getenv("PYROS_PLANT_OCCLUSION")[0] == '0');
+		if (!wanted || !cullPerspective || !depthTiles || !device->PipelineReady(depthTilesPipeline) || !device->PipelineReady(instanceCullPipeline)
+			|| !device->PipelineReady(depthPipeline)) return false;
+		for (const DrawItem &it : items) if (it.cullArgs) return true;
+		return false;
+	}
+
+	void SceneRenderer::RecordDepthTiles(gfx::CommandList* cl)
+	{
+		if (!depthTilesGroup)
+		{
+			gfx::Device::BindGroupEntry e[3];
+			e[0].binding = 1; e[0].texture = prepassDepth;
+			e[1].binding = 2; e[1].sampler = pointClamp;
+			e[2].binding = 3; e[2].buffer = depthTiles; e[2].size = depthTilesBytes;
+			depthTilesGroup = device->CreateBindGroup(depthTilesPipeline, e, 3);
+		}
+		const uint32 tx = (targetWidth + kDepthTile - 1) / kDepthTile, ty = (targetHeight + kDepthTile - 1) / kDepthTile;
+		f32 dd[20]; memcpy(dd, cullViewProjection.m, 64);
+		dd[16] = (f32)targetWidth; dd[17] = (f32)targetHeight; dd[18] = (f32)tx; dd[19] = (f32)ty;
+		cl->SetPipeline(depthTilesPipeline);
+		cl->SetBindGroup(depthTilesGroup, nullptr, 0);
+		cl->DrawData(dd, sizeof(dd));
+		cl->Dispatch((tx + 7) / 8, (ty + 7) / 8, 1);
+		gfx::Barrier b; b.buffer = depthTiles; b.from = gfx::Access::ShaderWrite; b.to = gfx::Access::ShaderRead;
+		cl->Barriers(&b, 1);
+	}
+
+	void SceneRenderer::RecordDepthAndAO(gfx::CommandList* cl, SceneGraph* scene, const uint32 frameOffset, const bool cullByDepth)
 	{
 		// The depth prepass
 		graph.Use(cl, { { prepassDepth, gfx::Access::DepthTarget } });
@@ -2296,6 +2348,17 @@ namespace p3d {
 		pass.colors[0].clear[0] = pass.colors[0].clear[1] = 10000.f; pass.colors[0].clear[2] = pass.colors[0].clear[3] = 0.f;
 		pass.depth.texture = prepassDepth; pass.depth.clear = 0.f; pass.depth.store = gfx::StoreOp::Store;
 		pass.width = targetWidth; pass.height = targetHeight; pass.debugName = "DepthPrepass";
+		// (in two halves where plants are to be tested against the rest: what is solid, what that hides, then the plants left)
+		for (int half = 0; half < (cullByDepth ? 2 : 1); half++)
+		{
+		if (half == 1)
+		{
+			graph.Use(cl, { { prepassDepth, gfx::Access::ShaderRead } });
+			RecordDepthTiles(cl);
+			RecordInstanceCull(cl, (uint32)(frameNumber % kFramesInFlight), true);
+			graph.Use(cl, { { prepassDepth, gfx::Access::DepthTarget } });
+			pass.colors[0].load = gfx::Load::Keep; pass.depth.load = gfx::Load::Keep; pass.debugName = "DepthPrepass (plants)";
+		}
 		cl->BeginPass(pass);
 		cl->SetViewport(0.f, 0.f, (f32)targetWidth, (f32)targetHeight);
 		if (scene && device->PipelineReady(depthPipeline))
@@ -2322,6 +2385,7 @@ namespace p3d {
 			for (uint32 i : opaqueOrder)
 			{
 				const DrawItem &it = items[i];
+				if (cullByDepth && (it.cullArgs ? 1 : 0) != half) continue;
 				if (it.material && it.alphaTestOption && !(alphaReady && it.alphaCut && it.baseMap && !it.skinned)) continue;
 				if (it.lodFade != 0.f && !alphaReady) continue;     // (a crossfade's levels: in the prepass dithered, or not at all)
 				if (it.impostor) continue;     // (its depth is its own stage's: drawn by the lit pass alone)
@@ -2403,6 +2467,7 @@ namespace p3d {
 			}
 		}
 		cl->EndPass();
+		}
 		graph.Use(cl, { { velocityTex, gfx::Access::ShaderRead } });
 		graph.Use(cl, { { prepassDepth, gfx::Access::ShaderRead } });
 
@@ -3414,9 +3479,13 @@ namespace p3d {
 			{
 				gfx::ComputePipelineDesc cp;
 				cp.compute = instanceCullCS;
-				cp.material = { { 1, gfx::BindingKind::StorageRead, false, false, true }, { 2, gfx::BindingKind::StorageReadWrite, false, false, true }, { 3, gfx::BindingKind::StorageReadWrite, false, false, true } };
+				cp.material = { { 1, gfx::BindingKind::StorageRead, false, false, true }, { 2, gfx::BindingKind::StorageReadWrite, false, false, true }, { 3, gfx::BindingKind::StorageReadWrite, false, false, true }, { 4, gfx::BindingKind::StorageRead, false, false, true } };
 				cp.drawDataBytes = 224; cp.debugName = "Renderer.InstanceCull";
 				instanceCullPipeline = device->CreatePipeline(cp);
+				cp.compute = depthTilesCS;
+				cp.material = { { 1, gfx::BindingKind::DepthTexture, false, false, true }, { 2, gfx::BindingKind::Sampler, false, false, true }, { 3, gfx::BindingKind::StorageReadWrite, false, false, true } };
+				cp.drawDataBytes = 80; cp.debugName = "Renderer.DepthTiles";
+				depthTilesPipeline = device->CreatePipeline(cp);
 			}
 			{
 				// (the planar reflection: a point a pixel, where its mirror image falls - the nearest the plane on top)
@@ -4403,7 +4472,7 @@ namespace p3d {
 		graph.Use(cl, { { mirrorTex, gfx::Access::ShaderRead } });
 	}
 
-	void SceneRenderer::RecordInstanceCull(gfx::CommandList* cl, const uint32 slot)
+	void SceneRenderer::RecordInstanceCull(gfx::CommandList* cl, const uint32 slot, const bool byDepth)
 	{
 		bool any = false;
 		for (const DrawItem &it : items) if (it.cullArgs) { any = true; break; }
@@ -4430,6 +4499,12 @@ namespace p3d {
 			gfx::Barrier reset; reset.buffer = it.cullArgs; reset.from = gfx::Access::ShaderWrite; reset.to = gfx::Access::ShaderWrite;
 			cl->Barriers(&reset, 1);
 			dd[49] = 0.f;
+			if (byDepth)
+			{
+				uint32 grown; memcpy(&grown, &it.shape[0], 4);
+				dd[49] = -std::max(1.f, std::max(HalfToFloat((uint16)(grown & 0xFFFF)), HalfToFloat((uint16)(grown >> 16))));
+				dd[55] += 2.f;
+			}
 			cl->DrawData(dd, sizeof(dd));
 			cl->Dispatch((it.instanceCount + 63) / 64, 1, 1);
 			gfx::Barrier after[2];
@@ -5065,6 +5140,7 @@ namespace p3d {
 		for (Vec4 &p : planes) { const f32 len = Vec3(p.x, p.y, p.z).magnitude(); if (len > 0.f) p = p / len; }
 		for (int k = 0; k < 5; k++) cullPlanes[k] = planes[k];
 		cullEye = view.cameraWorld.GetTranslation();
+		cullViewProjection = vp; cullPerspective = !view.orthographic;
 		cullPlanes[5] = Vec4(0.f, 0.f, 0.f, 1e30f);     // (no far plane: reversed Z, infinite)
 		// What is worth listing at all: what is in view, or casts a shadow that can reach a shadow drawn - the sun's out to its
 		// shadow distance (its reach beyond its caster as the cascades take it), a lamp's within its reach. Everything was listed
@@ -5231,9 +5307,19 @@ namespace p3d {
 				{
 					const std::vector<f32> &ld = rc->GetLODDistances();
 					const f32 scale = RenderingComponent::GetLODDistanceScale();
+					// (only the levels some of it can be at: by its sphere's nearest and furthest from the eye. A block of
+					// grass is 16 m of a field drawn at five - each level listed is a cull, a depth draw and a lit one)
+					const Vec3 owned = rc->GetOwner()->GetScale();
+					const f32 size = std::max(std::fabs(owned.x), std::max(std::fabs(owned.y), std::fabs(owned.z)));
+					const f32 reach = rc->GetBoundingSphereRadius() * size, off = rc->GetBoundingSphereCenter().magnitude() * size;
+					const f32 middle = rc->GetOwner()->GetDrawWorldPosition().distance(eye);
+					const f32 nearest = std::max(0.f, middle - reach - off - 1.f), furthest = middle + reach + off + 1.f;
+					static const bool every = getenv("PYROS_LEVELS_ALL") != nullptr;     // (all of them, to compare)
+					const bool casts = rc->IsCastingShadows();
 					for (uint32 l = 0; l < rc->GetLODSize(); l++)
 					{
 						const f32 lo = l == 0 ? 0.f : ld[l - 1] * scale, hi = l < ld.size() && ld[l] < 1e8f ? ld[l] * scale : 1e30f;
+						if (reach > 0.f && (hi <= nearest || lo * 0.88f > furthest) && !(l == 0 && casts) && !every) continue;     // (0.88: the band before a hand-over, both drawn)
 						for (RenderingMesh* m : rc->GetMeshes(l))
 						{
 							chosen.push_back(m);
@@ -5629,6 +5715,12 @@ namespace p3d {
 					key.skinned = it.skinned ? 1 : 0;
 					key.vertexColor = md.vertexColor && !it.skinned ? 1 : 0;     // (instanced too: a foliage layer's tufts, coloured blade by blade - white without)
 					key.impostor = md.impostor ? 1 : 0;
+					// (a field's blades: lit by a program of their own - PYROS_GRASS_LIGHT=0: as every surface, to compare. One
+					// whose picture is cut by its alpha only where the cut is a draw of its own: this one has none)
+					static const bool grassWanted = !(getenv("PYROS_GRASS_LIGHT") && getenv("PYROS_GRASS_LIGHT")[0] == '0');
+					const bool grass = grassWanted && md.gm && md.gm->GetWind().w > 0.f && !md.gm->GetNormalMap() && !md.transparent && !md.impostor && !it.skinned
+						&& (md.gm->GetOptions() & (ShaderUsage::Diffuse | ShaderUsage::PBR));
+					key.grass = grass && !md.alphaCut ? 1 : 0;
 					md.pipeline = SurfacePipeline(key);
 					if (!instancedComponent && !md.transparent && !it.skinned && !key.vertexColor) { PipelineKey ik = key; ik.instanced = 1; md.pipelineInstanced = SurfacePipeline(ik); }
 					// (alpha-cut and opaque: its two draws as well - its cut, then its light at that depth)
@@ -5636,7 +5728,7 @@ namespace p3d {
 					if ((md.alphaCut || md.wantsCut) && !md.transparent && !it.skinned)
 					{
 						PipelineKey ck = key; ck.cut = 1; md.cut = SurfacePipeline(ck);
-						PipelineKey lk = key; lk.cut = 2; md.pipeline = SurfacePipeline(lk);
+						PipelineKey lk = key; lk.cut = 2; lk.grass = grass ? 1 : 0; md.pipeline = SurfacePipeline(lk);
 						if (md.plainInstanced) { ck.instanced = lk.instanced = 1; md.cutInstanced = SurfacePipeline(ck); md.pipelineInstanced = SurfacePipeline(lk); }
 					}
 					if (device->PipelineReady(md.plain))
@@ -5678,6 +5770,18 @@ namespace p3d {
 		if (device->PipelineReady(instanceCullPipeline))
 		{
 			const uint32 cslot = (uint32)(frameNumber % kFramesInFlight);
+			// (what the solid things hide, by tiles: as many as the picture has)
+			{
+				const uint32 tx = (targetWidth + kDepthTile - 1) / kDepthTile, ty = (targetHeight + kDepthTile - 1) / kDepthTile;
+				const uint64 bytes = 80 + (uint64)std::max(1u, tx) * std::max(1u, ty) * 4;
+				if (!depthTiles || bytes > depthTilesBytes)
+				{
+					if (depthTiles) device->Destroy(depthTiles);
+					if (depthTilesGroup) { device->Destroy(depthTilesGroup); depthTilesGroup = gfx::BindGroup(); }
+					gfx::BufferDesc b; b.size = bytes; b.usage = gfx::BufStorage; b.memory = gfx::Memory::GpuOnly; b.debugName = "Renderer.DepthTiles";
+					depthTiles = device->CreateBuffer(b); depthTilesBytes = bytes;
+				}
+			}
 			for (DrawItem &x : items)
 			{
 				if (!x.visible || !x.instances || (x.instanceCount < kCullInstances && x.instanceLod.w <= 0.f) || x.skinned) continue;
@@ -5702,15 +5806,17 @@ namespace p3d {
 				// (its stream made again since this slot's group was bound - a set whose instances a script moves: the
 				// device gave the new buffer the old one's id, so the key matched and the group read the destroyed buffer.
 				// Every piece of track debris laid after the first frame of a race was never drawn)
-				if (ic.group[cslot] && ic.boundSerial[cslot] != x.instanceSerial) { device->Destroy(ic.group[cslot]); ic.group[cslot] = gfx::BindGroup(); }
+				if (ic.group[cslot] && (ic.boundSerial[cslot] != x.instanceSerial || ic.boundTiles[cslot] != depthTiles.id)) { device->Destroy(ic.group[cslot]); ic.group[cslot] = gfx::BindGroup(); }
 				if (!ic.group[cslot])
 				{
 					ic.boundSerial[cslot] = x.instanceSerial;
-					gfx::Device::BindGroupEntry e[3];
+					ic.boundTiles[cslot] = depthTiles.id;
+					gfx::Device::BindGroupEntry e[4];
+					e[3].binding = 4; e[3].buffer = depthTiles; e[3].size = depthTilesBytes;
 					e[0].binding = 1; e[0].buffer = x.instances; e[0].size = (uint64)x.instanceCount * 80;
 					e[1].binding = 2; e[1].buffer = ic.visible[cslot]; e[1].size = (uint64)ic.capacity * 80;
 					e[2].binding = 3; e[2].buffer = ic.args[cslot]; e[2].size = 20;
-					ic.group[cslot] = device->CreateBindGroup(instanceCullPipeline, e, 3);
+					ic.group[cslot] = device->CreateBindGroup(instanceCullPipeline, e, 4);
 				}
 				x.cullVisible = ic.visible[cslot]; x.cullArgs = ic.args[cslot];
 				// (past where the set fades out with distance - its shape's fade-out, two halves: from, to)
@@ -5718,6 +5824,9 @@ namespace p3d {
 				const f32 fadeFrom = HalfToFloat((uint16)(bits & 0xFFFF)), fadeTo = HalfToFloat((uint16)(bits >> 16));
 				x.cullFade = fadeTo > fadeFrom ? fadeTo : 0.f;
 			}
+			// (how many instances the GPU tests: once a level listed - work its passes' times do not show)
+			uint64 tested = 0; for (const DrawItem &x : items) if (x.cullArgs) tested += x.instanceCount;
+			FrameProfiler::Instance().Counter("G.InstancesTested", (f64)tested);
 			// (the sets no longer seen, let go a few frames on)
 			for (std::unordered_map<uint64, InstanceCull>::iterator c = instanceCulls.begin(); c != instanceCulls.end();)
 				if (c->second.seen + 8 < frameNumber)
@@ -5774,7 +5883,7 @@ namespace p3d {
 		PYROS_PROFILE_SCOPE("R.SurfacePipeline");
 		gfx::GraphicsPipelineDesc p;
 		p.vertex = key.impostor ? (key.instanced ? surfaceImpostorVS : surfaceImpostorPlainVS) : key.instanced ? (key.vertexColor ? surfaceInstColorVS : surfaceInstVS) : key.skinned ? surfaceSkinVS : key.vertexColor ? surfaceColorVS : surfaceVS;
-		p.fragment = key.impostor ? surfaceImpostorFS : key.cut == 1 ? alphaCutFS : key.cut == 2 ? surfaceNoCutFS : surfaceFS;
+		p.fragment = key.impostor ? surfaceImpostorFS : key.cut == 1 ? alphaCutFS : key.grass ? surfaceGrassFS : key.cut == 2 ? surfaceNoCutFS : surfaceFS;
 		p.material = { { 0, gfx::BindingKind::Uniform, true, true, false, true }, { 1, gfx::BindingKind::StorageRead, false, true, false, true },
 			{ 2, gfx::BindingKind::Texture2D, false, true }, { 3, gfx::BindingKind::Texture2D, false, true }, { 4, gfx::BindingKind::Texture2D, false, true },
 			{ 5, gfx::BindingKind::Texture2D, false, true }, { 6, gfx::BindingKind::Sampler, false, true },
@@ -5860,7 +5969,7 @@ namespace p3d {
 		aoRT = gfx::Texture(); rtReflectTex = gfx::Texture();
 		if (rtReflectGroup) { device->Destroy(rtReflectGroup); rtReflectGroup = gfx::BindGroup(); }
 		if (rtShadowGroup) { device->Destroy(rtShadowGroup); rtShadowGroup = gfx::BindGroup(); }
-		for (gfx::BindGroup* g : { &depthGroup, &gtaoGroup, &aoBlurGroupH, &aoBlurGroupV }) if (*g) { device->Destroy(*g); *g = gfx::BindGroup(); }
+		for (gfx::BindGroup* g : { &depthGroup, &depthTilesGroup, &gtaoGroup, &aoBlurGroupH, &aoBlurGroupV }) if (*g) { device->Destroy(*g); *g = gfx::BindGroup(); }
 		for (std::map<std::array<uint32_t, 5>, gfx::BindGroup>::iterator i = surfaceGroups.begin(); i != surfaceGroups.end(); ++i) device->Destroy(i->second);
 		surfaceGroups.clear();
 		for (std::map<CustomShaderMaterial*, CustomGroup>::iterator i = customGroups.begin(); i != customGroups.end(); ++i) if (i->second.group) device->Destroy(i->second.group);
@@ -7188,9 +7297,11 @@ namespace p3d {
 		// sun's - and every impostor bake view's - largest cost)
 		if (scene && (sunShadowOn || localTilesUsed)) graph.AddPass("Shadows", { { shadowAtlas, Depth } }, {}, [=](gfx::CommandList* cl) { RecordSunShadow(cl, scene, slot); });
 		// (the big instanced sets culled instance by instance, before anything draws them)
-		graph.AddPass("InstanceCull", {}, {}, [=](gfx::CommandList* cl) { RecordInstanceCull(cl, slot); });
+		// (or, with the solid things' depth to test them by, in the prepass itself, between those and the plants)
+		const bool cullByDepth = CullsByDepth();
+		if (!cullByDepth) graph.AddPass("InstanceCull", {}, {}, [=](gfx::CommandList* cl) { RecordInstanceCull(cl, slot, false); });
 		graph.AddPass("DepthAndAO", { { prepassDepth, Depth }, { velocityTex, Color }, { aoA, Color }, { aoB, Color } }, {},
-			[=](gfx::CommandList* cl) { RecordDepthAndAO(cl, scene, frameOffset); });
+			[=](gfx::CommandList* cl) { RecordDepthAndAO(cl, scene, frameOffset, cullByDepth); });
 		if (mirrorOn)
 			graph.AddPass("MirrorPlane", { { mirrorTex, Color }, { mirrorDepth, Depth } }, { prepassDepth, hdrPrevious }, [=](gfx::CommandList* cl) { RecordMirrorPlane(cl, frameOffset); });
 		if (((RtShadows() && aoRT) || (RtReflections() && rtReflectTex)) && RtHardware()) BuildRayInstances();

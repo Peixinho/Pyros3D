@@ -431,8 +431,9 @@ namespace p3d {
 			uint8 cull, blend, instanced = 0, skinned = 0, vertexColor = 0;
 			uint8 cut = 0;     // (an alpha-cut surface's two draws: 1 its cut alone, laying down depth; 2 its light at that depth, no cut)
 			uint8 impostor = 0;     // (an octahedral impostor: surface.vert/.frag IMPOSTOR - instanced)
+			uint8 grass = 0;     // (a field's blades - SetWind's lean: surface.frag GRASS, a short way of their own)
 			bool operator<(const PipelineKey &o) const { return cull != o.cull ? cull < o.cull : blend != o.blend ? blend < o.blend : instanced != o.instanced ? instanced < o.instanced
-				: skinned != o.skinned ? skinned < o.skinned : vertexColor != o.vertexColor ? vertexColor < o.vertexColor : cut != o.cut ? cut < o.cut : impostor < o.impostor; }
+				: skinned != o.skinned ? skinned < o.skinned : vertexColor != o.vertexColor ? vertexColor < o.vertexColor : cut != o.cut ? cut < o.cut : impostor != o.impostor ? impostor < o.impostor : grass < o.grass; }
 		};
 
 		struct TextureGpu
@@ -509,7 +510,7 @@ namespace p3d {
 		void DrawItemGeometry(gfx::CommandList* cl, const DrawItem &it, const bool culled = false);
 		// Big instanced sets (kCullInstances or more) culled instance by instance on the GPU (instance_cull.comp): for each
 		// set, a frame in flight's visible stream and indirect arguments; the view's frustum
-		struct InstanceCull { gfx::Buffer visible[3], args[3]; gfx::BindGroup group[3]; uint64 boundSerial[3] = { 0, 0, 0 }; uint32 capacity = 0; uint64 seen = 0; };
+		struct InstanceCull { gfx::Buffer visible[3], args[3]; gfx::BindGroup group[3]; uint64 boundSerial[3] = { 0, 0, 0 }; uint32 boundTiles[3] = { 0, 0, 0 }; uint32 capacity = 0; uint64 seen = 0; };
 		uint64 instanceSerials = 0;
 		std::unordered_map<uint64, InstanceCull> instanceCulls;     // (by its instances and its mesh: a stream for each level's mesh)
 		// (the levels of an instanced set drawn per instance this frame: each mesh's - its range, and whether its block's
@@ -517,8 +518,13 @@ namespace p3d {
 		struct InstanceLodPick { Vec4 range; bool caster = false; };
 		std::unordered_map<RenderingMesh*, InstanceLodPick> instanceLodPicks;
 		gfx::Shader instanceCullCS; gfx::Pipeline instanceCullPipeline;
-		Vec4 cullPlanes[6]; Vec3 cullEye;
-		void RecordInstanceCull(gfx::CommandList* cl, const uint32 slot);
+		Vec4 cullPlanes[6]; Vec3 cullEye; Matrix cullViewProjection; bool cullPerspective = false;
+		void RecordInstanceCull(gfx::CommandList* cl, const uint32 slot, const bool byDepth);
+		// (what the solid things of this frame hide, by tiles of its picture - depth_tiles.comp: the instances tested by it)
+		gfx::Shader depthTilesCS; gfx::Pipeline depthTilesPipeline; gfx::BindGroup depthTilesGroup;
+		gfx::Buffer depthTiles; uint64 depthTilesBytes = 0;
+		bool CullsByDepth() const;
+		void RecordDepthTiles(gfx::CommandList* cl);
 		// Materials with a surface of their own (CustomShaderMaterial::SetSurfaceSource): compiled once into surface.frag
 		// (by the source's hash), a pipeline for each way it is drawn, a bind group for each material (its textures),
 		// its parameters written each frame into a ring (a fourth dynamic offset)
@@ -704,7 +710,7 @@ namespace p3d {
 		void CreateSky();
 		void RecordSkyTables(gfx::CommandList* cl, const uint32 frameOffset, const uint32 slot);
 		void CreateAO();
-		void RecordDepthAndAO(gfx::CommandList* cl, SceneGraph* scene, const uint32 frameOffset);
+		void RecordDepthAndAO(gfx::CommandList* cl, SceneGraph* scene, const uint32 frameOffset, const bool cullByDepth);
 		void CreatePost();
 		void RecordBloomAndExposure(gfx::CommandList* cl, const uint32 frameOffset);
 		gfx::Pipeline SurfacePipeline(const PipelineKey &key);
@@ -767,7 +773,7 @@ namespace p3d {
 		void RecordClouds(gfx::CommandList* cl, const uint32 frameOffset, const uint32 slot, const uint32 cur);
 		// Ambient occlusion: a 1x depth prepass, GTAO at half resolution, blurred both ways (aoA is the result)
 		gfx::Pipeline depthPipeline, depthInstPipeline, gtaoPipeline, aoBlurPipeline;
-		gfx::Shader depthAlphaVS, depthInstAlphaVS, depthAlphaFS, alphaCutFS, surfaceNoCutFS; gfx::Pipeline depthAlphaPipeline, depthInstAlphaPipeline;
+		gfx::Shader depthAlphaVS, depthInstAlphaVS, depthAlphaFS, alphaCutFS, surfaceNoCutFS, surfaceGrassFS; gfx::Pipeline depthAlphaPipeline, depthInstAlphaPipeline;
 		std::map<uint32_t, gfx::BindGroup> depthAlphaGroups;     // (an alpha-cut surface's prepass group, by its base colour map)
 		gfx::BindGroup depthGroup, gtaoGroup, aoBlurGroupH, aoBlurGroupV;
 		gfx::Texture prepassDepth, aoA, aoB;

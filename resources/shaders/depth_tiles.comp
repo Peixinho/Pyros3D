@@ -1,0 +1,31 @@
+#version 450
+// What the solid things drawn so far hide, by tiles of the picture: each tile the farthest depth in it - whatever is
+// further than that, all over the tile, cannot be seen. Read by instance_cull.comp, whose plants are then tested against
+// the car, the barriers and the ground of this same frame (not the last one's: nothing pops in as it comes into view).
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std140) uniform DrawData
+{
+	mat4 viewProjection;  // the frame's (reversed Z, no far plane)
+	vec4 size;            // xy the picture's in pixels, zw its tiles across and down
+} uTiles;
+layout(set = 1, binding = 1) uniform texture2D uDepth;
+layout(set = 1, binding = 2) uniform sampler uPointClamp;
+layout(set = 1, binding = 3, std430) writeonly buffer Tiles { mat4 viewProjection; vec4 size; float farthest[]; } uOut;
+
+const int kTile = 16;
+
+void main()
+{
+	ivec2 t = ivec2(gl_GlobalInvocationID.xy), tiles = ivec2(uTiles.size.zw), size = ivec2(uTiles.size.xy);
+	if (t.x == 0 && t.y == 0) { uOut.viewProjection = uTiles.viewProjection; uOut.size = uTiles.size; }
+	if (t.x >= tiles.x || t.y >= tiles.y) return;
+	float farthest = 1.0;
+	ivec2 from = t * kTile, to = min(from + kTile, size);
+	for (int y = from.y; y < to.y; y++)
+	{
+		for (int x = from.x; x < to.x; x++) farthest = min(farthest, texelFetch(sampler2D(uDepth, uPointClamp), ivec2(x, y), 0).r);
+		if (farthest <= 0.0) break;     // (the sky in it: it hides nothing)
+	}
+	uOut.farthest[t.y * tiles.x + t.x] = farthest;
+}

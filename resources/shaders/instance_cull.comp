@@ -14,7 +14,8 @@ layout(set = 0, binding = 0, std140) uniform DrawData
 	vec4 counts;          // x the instances, y 1: reset the arguments (a dispatch of one, first), z the mesh's index count,
 	                      // w the smallest worth drawing: its radius over its distance (0: all)
 	vec4 lod;             // one level of a set drawn level by level per instance: x, y the distances it covers, z the
-	                      // crossfade band's share of a hand-over distance, w 1 on
+	                      // crossfade band's share of a hand-over distance, w 1 on - and 2 more: tested against what
+	                      // the solid things hide (uTiles), counts.y then its instances' growth, negative
 } uCull;
 
 struct Instance { vec4 m0, m1, m2, m3, tint; };     // (80 bytes: the instance stream's)
@@ -22,6 +23,31 @@ layout(set = 1, binding = 1, std430) readonly buffer Source { Instance i[]; } uS
 layout(set = 1, binding = 2, std430) buffer Visible { Instance i[]; } uVisible;
 // (the indirect draw's arguments: index count, instance count - summed here - first index, base vertex, first instance)
 layout(set = 1, binding = 3, std430) buffer Args { uint indexCount; uint instanceCount; uint firstIndex; int baseVertex; uint firstInstance; } uArgs;
+// (what is hidden, by tiles of the picture: depth_tiles.comp)
+layout(set = 1, binding = 4, std430) readonly buffer Tiles { mat4 viewProjection; vec4 size; float farthest[]; } uTiles;
+
+// Whether a sphere is behind what is drawn already, all of it: its nearest point further than the farthest thing in every
+// tile it touches. Where it cannot be told - the eye in it, or it is big on the screen - it is not.
+bool Hidden(vec3 c, float r)
+{
+	mat4 vp = uTiles.viewProjection;
+	vec4 p = vp * vec4(c, 1.0);
+	float nearest = p.w - r;
+	if (nearest < 0.05) return false;
+	vec2 at = p.xy / p.w;
+	vec2 focal = vec2(length(vec3(vp[0][0], vp[1][0], vp[2][0])), length(vec3(vp[0][1], vp[1][1], vp[2][1])));
+	vec2 reach = (focal + abs(at)) * r / nearest;
+	vec2 lo = (vec2(at.x - reach.x, -at.y - reach.y) * 0.5 + 0.5) * uTiles.size.xy - 1.5;     // (pixels, down the picture; the jitter's one either side)
+	vec2 hi = (vec2(at.x + reach.x, -at.y + reach.y) * 0.5 + 0.5) * uTiles.size.xy + 1.5;
+	ivec2 last = ivec2(uTiles.size.zw) - 1;
+	ivec2 a = clamp(ivec2(floor(lo / 16.0)), ivec2(0), last), b = clamp(ivec2(floor(hi / 16.0)), ivec2(0), last);
+	if (b.x - a.x > 7 || b.y - a.y > 7) return false;
+	float depth = p.z / nearest;     // (reversed Z with no far plane: near over the distance)
+	for (int y = a.y; y <= b.y; y++)
+		for (int x = a.x; x <= b.x; x++)
+			if (uTiles.farthest[y * int(uTiles.size.z) + x] <= depth) return false;
+	return true;
+}
 
 void main()
 {
@@ -49,7 +75,7 @@ void main()
 	// dissolved into each other on the dither: m1.w, an affine matrix's spare, carries it - + keep the dither's pixels
 	// below it, the level coming; - those above, the level going; 0 whole)
 	float code = 0.0;
-	if (uCull.lod.w > 0.5)
+	if (mod(uCull.lod.w, 2.0) > 0.5)
 	{
 		float d = max(distance(c, uCull.eye.xyz) - r, 0.0);
 		float lo = uCull.lod.x, hi = uCull.lod.y, b = uCull.lod.z;
@@ -57,6 +83,8 @@ void main()
 		if (lo > 0.0 && d < lo) code = max((d - lo * (1.0 - b)) / (lo * b), 1e-4);
 		else if (hi < 1e29 && d >= hi * (1.0 - b)) code = -max((d - hi * (1.0 - b)) / (hi * b), 1e-4);
 	}
+	// (and what stands behind the car, a barrier, a hill: its sphere as its growth widens it, and a hand more for the wind)
+	if (uCull.lod.w > 1.5 && Hidden(c, r * -uCull.counts.y + 0.1)) return;
 	inst.m1.w = code;
 	uint at = atomicAdd(uArgs.instanceCount, 1u);
 	uVisible.i[at] = inst;
