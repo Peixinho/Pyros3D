@@ -6331,6 +6331,7 @@ namespace p3d {
 		// (into the buffers it has where they hold it - a text rebuilt each frame is written, not made anew; else made,
 		// with room to grow)
 		const uint64 vertexBytes = v.size() * sizeof(Vertex), indexBytes = (uint64)indexCount * sizeof(uint32);
+		FrameProfiler::Instance().Begin("R.MeshFor.Buffers");
 		if (m.vertices && vertexBytes <= m.vertexCapacity) device->Upload(m.vertices, 0, v.data(), vertexBytes);
 		else
 		{
@@ -6351,6 +6352,7 @@ namespace p3d {
 			m.indices = device->CreateBuffer(ib, nullptr);
 			device->Upload(m.indices, 0, indexData, indexBytes);
 		}
+		FrameProfiler::Instance().End();
 		m.indexCount = (uint32)indexCount;
 		m.vertexCount = count;
 		m.colorsStale = true;     // (written again when next asked for - ColorsFor)
@@ -6373,6 +6375,9 @@ namespace p3d {
 			for (AttributeArray* aa : g->Attributes) if (aa) note(aa->PackedBuffer());
 			note(g->IndexBuffer);
 		}
+		// (how many it knows: they are let go with what they were for)
+		FrameProfiler::Instance().Counter("R.BufferUsers", (f64)bufferUsers.size());
+		FrameProfiler::Instance().Counter("R.Meshes", (f64)meshes.size());
 		// Its bounding sphere from its own vertices (a geometry's own bounds are not always computed)
 		Vec3 lo(1e30f, 1e30f, 1e30f), hi(-1e30f, -1e30f, -1e30f);
 		for (const Vertex &vx : v) { lo = Vec3(std::min(lo.x, vx.p[0]), std::min(lo.y, vx.p[1]), std::min(lo.z, vx.p[2])); hi = Vec3(std::max(hi.x, vx.p[0]), std::max(hi.y, vx.p[1]), std::max(hi.z, vx.p[2])); }

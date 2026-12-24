@@ -42,6 +42,19 @@ static inline uint64_t ShotFrame() { static const uint64_t f = getenv("PYROS_SHO
 #include <thread>
 #include <vector>
 
+// (memory taken from the system since the last frame shown: how much, how long it took - from any thread; said each frame,
+// and at once where PYROS_VK_MEMORY_LOG is set)
+static std::atomic<uint64_t> g_memoryTaken{ 0 }, g_memoryMicros{ 0 };
+static VKAPI_ATTR VkResult VKAPI_CALL TimedAllocateMemory(VkDevice device, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks* callbacks, VkDeviceMemory* memory)
+{
+	const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+	const VkResult r = vkAllocateMemory(device, info, callbacks, memory);
+	const uint64_t us = (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+	g_memoryTaken += info->allocationSize; g_memoryMicros += us;
+	static const bool say = getenv("PYROS_VK_MEMORY_LOG") != nullptr;
+	if (say) fprintf(stderr, "[vulkan] memory +%.1f MB, type %u, %.2f ms\n", info->allocationSize / 1048576.0, info->memoryTypeIndex, us / 1000.0);
+	return r;
+}
 namespace p3d { namespace gfx {
 
 	namespace {
@@ -827,6 +840,7 @@ namespace p3d { namespace gfx {
 			VmaVulkanFunctions vf = {}; vf.vkGetInstanceProcAddr = vkGetInstanceProcAddr; vf.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
 			VmaAllocatorCreateInfo ai = {}; ai.physicalDevice = phys; ai.device = device; ai.instance = instance; ai.vulkanApiVersion = VK_API_VERSION_1_3; ai.pVulkanFunctions = &vf;
 			if (caps.rayQuery) ai.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+			vf.vkAllocateMemory = TimedAllocateMemory;     // (GPU.MemTakenMb / Ms: a block taken mid-game is a frame's pause)
 			vmaCreateAllocator(&ai, &vma);
 			if (caps.rayQuery)
 			{
@@ -1997,6 +2011,8 @@ namespace p3d { namespace gfx {
 		void VulkanDevice::Present()
 		{
 			FrameProfiler::Instance().Counter("GPU.uploads", (double)stagedUploads); stagedUploads = 0;
+			FrameProfiler::Instance().Counter("GPU.MemTakenMb", (double)g_memoryTaken.exchange(0) / 1048576.0);
+			FrameProfiler::Instance().Counter("GPU.MemTakenMs", (double)g_memoryMicros.exchange(0) / 1000.0);
 			Flush();     // (the frame's lists, at once)
 			ReapShots(false);
 			frameOpen = false;
