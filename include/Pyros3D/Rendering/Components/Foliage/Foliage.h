@@ -127,8 +127,9 @@ namespace p3d {
 			std::shared_ptr<Renderable> mesh, lodMesh;
 			std::shared_ptr<IMaterial> material, lodMaterial;
 			// Made here, not the scene's (never saved): a grass tuft's simple self past kAutoFarFrom,
-			// where the layer names no far mesh of its own (SetAutoFarMesh)
-			std::shared_ptr<Renderable> autoFar;
+			// where the layer names no far mesh of its own (SetAutoFarMesh) - and further on, the same of fewer
+			// blades, each as much wider (kAutoFarLevels)
+			std::vector<std::shared_ptr<Renderable> > autoFar;
 			std::vector<std::shared_ptr<RenderingInstancedComponent> > blocks;
 			std::vector<std::shared_ptr<GameObject> > blockObjects;	// parallel to blocks
 			std::vector<Vec3> centres;	// tile-local, parallel to blocks
@@ -145,7 +146,8 @@ namespace p3d {
 		};
 
 		// A grass tuft layer with no far mesh of its own gets one: the same tuft simple (GrassTuft's
-		// simple: every blade where it was, one triangle each) past 15 m. On unless said
+		// simple: every blade where it was, one triangle each) past 12 m, the same ground covered by three
+		// quarters of the blades, and past 24, 45 and 90 m by a half, a quarter and an eighth, wider by as much. On unless said
 		// (PYROS_FOLIAGE_AUTO_FAR=0 to compare); taken up by blocks made after it changes.
 		static void SetAutoFarMesh(const bool on);
 		static bool GetAutoFarMesh();

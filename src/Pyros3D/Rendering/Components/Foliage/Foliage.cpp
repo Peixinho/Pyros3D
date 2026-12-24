@@ -208,6 +208,18 @@ namespace p3d {
 	// A tuft's bend - its blades' middles off the line from root to tip by a few centimetres - is under a
 	// pixel or two from about here at a usual field of view: past it the simple tuft looks the same.
 	static const f32 kAutoFarFrom = 15.f;
+	// And how many blades it takes to cover its ground, by distance. A blade is a centimetre wide: a third of a pixel at
+	// 30 m on a 1440-line screen, a tenth at 100 - and a field to there is millions of them, each a triangle to set up for
+	// no pixel of its own. A share of them, each wider by as much, is the same colour over the same ground - and at each of
+	// these no wider than a pixel where it takes over. (On a circuit's verges the grass was a third of the frame.)
+	struct AutoFarLevel { f32 from, share; };
+	static const AutoFarLevel kAutoFarLevels[] = { { 12.f, 3.f / 4.f }, { 24.f, 1.f / 2.f }, { 45.f, 1.f / 4.f }, { 90.f, 1.f / 8.f } };
+	// (PYROS_FOLIAGE_LEVELS=0: every blade kept, simple past 15 m - to compare)
+	static size_t AutoFarLevels()
+	{
+		static const size_t n = []() { const char* e = std::getenv("PYROS_FOLIAGE_LEVELS"); const size_t all = sizeof(kAutoFarLevels) / sizeof(kAutoFarLevels[0]); return e ? std::min(all, (size_t)std::max(0, atoi(e))) : all; }();
+		return n;
+	}
 	static bool g_autoFar = !(std::getenv("PYROS_FOLIAGE_AUTO_FAR") && std::getenv("PYROS_FOLIAGE_AUTO_FAR")[0] == '0');
 	void FoliageComponent::SetAutoFarMesh(const bool on) { g_autoFar = on; }
 	bool FoliageComponent::GetAutoFarMesh() { return g_autoFar; }
@@ -233,11 +245,20 @@ namespace p3d {
 		const bool tinted = !(layer.spec.tintLow == Vec4(1.f, 1.f, 1.f, 1.f) && layer.spec.tintHigh == Vec4(1.f, 1.f, 1.f, 1.f));
 		const uint32 modelOptions = ShaderUsage::Diffuse | ShaderUsage::InstancedRendering;
 		// (a grass tuft with no far mesh named: its simple self, made once for the layer)
-		if (!layer.lodMesh && !layer.autoFar && g_autoFar)
+		if (!layer.lodMesh && layer.autoFar.empty() && g_autoFar)
 			if (GrassTuft* t = dynamic_cast<GrassTuft*>(layer.mesh.get()))
 				if (!t->IsSimple())
-					layer.autoFar = std::make_shared<GrassTuft>(t->GetBlades(), t->GetHeight(), t->GetSpread(), t->GetSeed(), t->GetBaseColour(),
-						t->GetTipColour(), t->GetFlowers(), t->GetFlowerColour(), t->GetWidth(), true);
+				{
+					const uint32 stems = std::min(t->GetFlowers(), t->GetBlades()), leaves = t->GetBlades() - stems;
+					const auto level = [&](const f32 share) {
+						// (its flowers all kept: they are what is seen of a meadow from afar. The blades beside them fewer)
+						const uint32 kept = leaves ? std::max<uint32>(1, (uint32)(leaves * share + 0.5f)) : 0;
+						layer.autoFar.push_back(std::make_shared<GrassTuft>(stems + kept, t->GetHeight(), t->GetSpread(), t->GetSeed(), t->GetBaseColour(),
+							t->GetTipColour(), t->GetFlowers(), t->GetFlowerColour(), t->GetWidth() * (kept ? (f32)leaves / (f32)kept : 1.f), true));
+					};
+					if (AutoFarLevels() == 0) level(1.f);
+					for (size_t k = 0; k < AutoFarLevels(); k++) level(kAutoFarLevels[k].share);
+				}
 		for (size_t b = 0; b < prepared.blocks.size(); b++)
 		{
 			FoliageBlock &block = prepared.blocks[b];
@@ -258,11 +279,12 @@ namespace p3d {
 				if (layer.lodMaterial) ic->AddLOD(layer.lodMesh, 1e9f, layer.lodMaterial);
 				else ic->AddLOD(layer.lodMesh, 1e9f, modelOptions);
 			}
-			else if (layer.autoFar && layer.material)
+			else if (!layer.autoFar.empty() && layer.material)
 			{
 				// (the tuft's simple self past where its bend shows: see SetAutoFarMesh)
-				ic->SetFirstLODDistance(kAutoFarFrom);
-				ic->AddLOD(layer.autoFar, 1e9f, layer.material);
+				ic->SetFirstLODDistance(AutoFarLevels() ? kAutoFarLevels[0].from : kAutoFarFrom);
+				for (size_t k = 0; k < layer.autoFar.size(); k++)
+					ic->AddLOD(layer.autoFar[k], k + 1 < layer.autoFar.size() ? kAutoFarLevels[k + 1].from : 1e9f, layer.material);
 			}
 			if (layer.spec.castShadows) ic->EnableCastShadows(); else ic->DisableCastShadows();
 			child->AddComponent(ic);
