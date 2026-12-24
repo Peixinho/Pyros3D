@@ -323,6 +323,9 @@ namespace p3d {
 		// The smallest thing worth drawing, its radius over its distance (0, as made: everything) - for a second view, a
 		// small picture: a mirror's far grass was drawn blade by blade into a strip 240 pixels high
 		void SetSmallestDrawn(const f32 share) { smallestDrawn = std::max(share, 0.f); }
+		// The furthest thing worth drawing, metres along the way it looks (0, as made: everything). Depth is reversed with no
+		// far plane, so a projection's own far distance leaves nothing out: a mirror made for 600 m drew a circuit to its horizon
+		void SetFarthestDrawn(const f32 metres) { farthestDrawn = std::max(metres, 0.f); }
 		f32 sunShadowReach = 0.f;
 		f32 localShadowReach = 1e9f; uint32 localShadowMost = 1024;
 		void SetRayTracedReflections(const bool on) { if (on != rtReflectionsOn) { rtReflectionsOn = on; targetWidth = 0; } }
@@ -419,6 +422,7 @@ namespace p3d {
 			struct Chunk { Vec3 center; f32 radius = 0.f; uint32 first = 0, count = 0; };
 			std::vector<Chunk> chunks; gfx::Buffer chunked;
 			std::vector<Chunk> chunkGroups;     // (each eight runs' sphere: first, count the runs it holds - tested before them)
+			std::vector<Chunk> sidedChunks, sidedGroups; gfx::Buffer sidedChunked;     // (the same of `sided`'s triangles)
 		};
 		// (which geometries each buffer is of - noted as their GPU meshes are made - and how far GeometryBuffer's writes
 		// have been read: each gather marks the geometries of the buffers written since)
@@ -675,6 +679,8 @@ namespace p3d {
 		void CreateDefaults();
 		void EnsureTargets(const uint32 width, const uint32 height);
 		MeshGpu* MeshFor(IGeometry* geometry);
+		static bool CutIntoPieces(const uint8* positions, const size_t stride, const uint32 count, const uint32* indexData, const uint32 triangles, const Vec3 &lo, const Vec3 &hi,
+			std::vector<uint32> &out, std::vector<MeshGpu::Chunk> &chunks, std::vector<MeshGpu::Chunk> &groups);
 		bool SidedFor(IGeometry* geometry, MeshGpu* mesh);
 		static bool BuildSided(IGeometry* geometry, std::vector<uint32> &out);
 		static std::shared_ptr<const std::vector<uint32> > SidedIndices(IGeometry* geometry, const uint64 revision);
@@ -699,6 +705,7 @@ namespace p3d {
 		// a reflection probe's. Set before its first frame: its groups name them)
 		SceneRenderer* skyLender = nullptr;
 		std::chrono::steady_clock::time_point probeDrawnAt;     // (CaptureProbe: when a live probe's last view was drawn)
+		f32 farthestDrawn = 0.f;     // (nothing wholly further than this, along the way it looks; 0 all)
 		f32 smallestDrawn = 0.f;     // (what is smaller than this - its radius over its distance - is not drawn; 0 all)
 		SceneRenderer &Sky() { return skyLender ? *skyLender : *this; }
 		uint32 textureEpoch = 0;     // (counted up by ForgetTexture)

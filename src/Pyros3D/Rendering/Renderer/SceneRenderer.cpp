@@ -1133,6 +1133,7 @@ namespace p3d {
 			if (i->second.skin) device->Destroy(i->second.skin);
 			if (i->second.sided) device->Destroy(i->second.sided);
 			if (i->second.chunked) device->Destroy(i->second.chunked);
+			if (i->second.sidedChunked) device->Destroy(i->second.sidedChunked);
 		}
 		for (std::map<std::array<uint32_t, 5>, gfx::BindGroup>::iterator i = surfaceGroups.begin(); i != surfaceGroups.end(); ++i) device->Destroy(i->second);
 		for (std::map<std::pair<Texture*, bool>, TextureGpu>::iterator i = textures.begin(); i != textures.end(); ++i) { if (i->second.texture) device->Destroy(i->second.texture); if (i->second.placeholder) device->Destroy(i->second.placeholder); }
@@ -3073,7 +3074,7 @@ namespace p3d {
 		// (the views drawn with this one's meshes and textures first: what they keep by them)
 		for (SceneRenderer* r : std::vector<SceneRenderer*>(Live())) if (r != this && r->shareFrom == this) r->ForgetScene();
 		for (std::unordered_map<IGeometry*, MeshGpu>::iterator i = meshes.begin(); i != meshes.end(); ++i)
-			for (gfx::Buffer b : { i->second.vertices, i->second.indices, i->second.colors, i->second.skin, i->second.sided, i->second.chunked }) if (b) device->Destroy(b);
+			for (gfx::Buffer b : { i->second.vertices, i->second.indices, i->second.colors, i->second.skin, i->second.sided, i->second.chunked, i->second.sidedChunked }) if (b) device->Destroy(b);
 		meshes.clear(); bufferUsers.clear();
 		for (std::map<std::pair<Texture*, bool>, TextureGpu>::iterator i = textures.begin(); i != textures.end(); ++i) { if (i->second.texture) device->Destroy(i->second.texture); if (i->second.placeholder) device->Destroy(i->second.placeholder); }
 		textures.clear();
@@ -3164,7 +3165,7 @@ namespace p3d {
 		// (a big mesh in pieces - a circuit, a town: the pieces this view can see, those next to each other one draw. Whole, all
 		// of it was drawn whichever way the eye looked)
 		static const bool whole = getenv("PYROS_WHOLE_MESHES") != nullptr;     // (to compare)
-		if (culled && !whole && cullingOn && it.gpu->chunked && !it.sided && !it.instances && !it.skinned && !it.movesItself && !it.transparent && it.wind[0] == 0.f && it.radius > 30.f)
+		if (culled && !whole && cullingOn && (it.sided ? it.gpu->sidedChunked : it.gpu->chunked) && !it.instances && !it.skinned && !it.movesItself && !it.transparent && it.wind[0] == 0.f && it.radius > 30.f)
 		{
 			const Matrix &w = it.model;
 			const f32 scale = std::sqrt(std::max(w.m[0] * w.m[0] + w.m[1] * w.m[1] + w.m[2] * w.m[2], std::max(w.m[4] * w.m[4] + w.m[5] * w.m[5] + w.m[6] * w.m[6], w.m[8] * w.m[8] + w.m[9] * w.m[9] + w.m[10] * w.m[10])));
@@ -3172,17 +3173,18 @@ namespace p3d {
 			{
 				const Vec4 q = w * Vec4(ch.center, 1.f);
 				const f32 r = ch.radius * scale;
-				for (int k = 0; k < 5; k++) if (cullPlanes[k].x * q.x + cullPlanes[k].y * q.y + cullPlanes[k].z * q.z + cullPlanes[k].w < -r) return false;
+				for (int k = 0; k < 6; k++) if (cullPlanes[k].x * q.x + cullPlanes[k].y * q.y + cullPlanes[k].z * q.z + cullPlanes[k].w < -r) return false;
 				return !(one && smallestDrawn > 0.f && r < smallestDrawn * cullEye.distance(Vec3(q.x, q.y, q.z)));
 			};
-			cl->SetIndexBuffer(it.gpu->chunked, 0, true);
+			const std::vector<MeshGpu::Chunk> &chunks = it.sided ? it.gpu->sidedChunks : it.gpu->chunks;
+			cl->SetIndexBuffer(it.sided ? it.gpu->sidedChunked : it.gpu->chunked, 0, true);
 			uint32 first = 0, count = 0;
-			for (const MeshGpu::Chunk &gr : it.gpu->chunkGroups)
+			for (const MeshGpu::Chunk &gr : (it.sided ? it.gpu->sidedGroups : it.gpu->chunkGroups))
 			{
 				if (!seen(gr, false)) continue;
 				for (uint32 k = 0; k < gr.count; k++)
 				{
-					const MeshGpu::Chunk &ch = it.gpu->chunks[gr.first + k];
+					const MeshGpu::Chunk &ch = chunks[gr.first + k];
 					if (!seen(ch, true)) continue;
 					if (count && first + count == ch.first) { count += ch.count; continue; }
 					if (count) cl->DrawIndexed(count, 1, first, 0, 0);
@@ -5141,7 +5143,8 @@ namespace p3d {
 		for (int k = 0; k < 5; k++) cullPlanes[k] = planes[k];
 		cullEye = view.cameraWorld.GetTranslation();
 		cullViewProjection = vp; cullPerspective = !view.orthographic;
-		cullPlanes[5] = Vec4(0.f, 0.f, 0.f, 1e30f);     // (no far plane: reversed Z, infinite)
+		// (no far plane: reversed Z, infinite - but where the view is to go no further: SetFarthestDrawn)
+		cullPlanes[5] = farthestDrawn > 0.f ? Vec4(-sortForward.x, -sortForward.y, -sortForward.z, sortForward.dotProduct(cullEye) + farthestDrawn) : Vec4(0.f, 0.f, 0.f, 1e30f);
 		// What is worth listing at all: what is in view, or casts a shadow that can reach a shadow drawn - the sun's out to its
 		// shadow distance (its reach beyond its caster as the cascades take it), a lamp's within its reach. Everything was listed
 		// - an island's 16000 meshes made into draw items every frame, two thirds of them neither seen nor shadowing anything that
@@ -5663,7 +5666,7 @@ namespace p3d {
 				if (it.skinned) { if (it.lodFade < 0.f) continue; it.lodFade = 0.f; }
 				else if (md.wantsCut && !md.cut && md.pipeline) { md.group = gfx::BindGroup(); md.pipeline = gfx::Pipeline(); md.pipelineInstanced = gfx::Pipeline(); }
 			}
-			if (cullingOn && !md.movesItself) for (const Vec4 &p : planes)
+			if (cullingOn && !md.movesItself) for (const Vec4 &p : cullPlanes)
 				if (p.x * it.center.x + p.y * it.center.y + p.z * it.center.z + p.w < -it.radius) { it.visible = false; break; }
 			// (a view that is a small blurred picture - a reflection probe's: what would be a few of its pixels, not drawn)
 			if (smallestDrawn > 0.f && it.visible && !md.movesItself && it.radius > 0.f && it.radius < smallestDrawn * eye.distance(it.center)) it.visible = false;
@@ -6358,6 +6361,18 @@ namespace p3d {
 		m->sided = device->CreateBuffer(ib, nullptr);
 		device->Upload(m->sided, 0, out->data(), ib.size);
 		m->sidedCount = (uint32)out->size();
+		// (and in pieces, as its one-sided list is: a circuit's rail, its poles, its signs and its trees - each one mesh round
+		// all of it, millions of triangles in all - were drawn whole in every view, whichever way it looked)
+		if (m->sidedChunked) { device->Destroy(m->sidedChunked); m->sidedChunked = gfx::Buffer(); }
+		m->sidedChunks.clear(); m->sidedGroups.clear();
+		AttributeSource pos = SourceOf(g, "aPosition"), nor, uv;
+		if (!pos.base) { nor = SourceOf(g, "aNormal"); uv = SourceOf(g, "aTexcoord"); PrimitiveArrays(g, pos, nor, uv); }
+		std::vector<uint32> pieces;
+		if (pos.base && !m->skin && CutIntoPieces((const uint8*)pos.base, pos.stride, pos.count, out->data(), (uint32)(out->size() / 3), m->center - m->half, m->center + m->half, pieces, m->sidedChunks, m->sidedGroups))
+		{
+			gfx::BufferDesc cb; cb.size = pieces.size() * sizeof(uint32); cb.usage = gfx::BufIndex; cb.debugName = "Renderer.Chunked (sided)";
+			m->sidedChunked = device->CreateBuffer(cb, pieces.data());
+		}
 		return true;
 	}
 
@@ -6408,6 +6423,69 @@ namespace p3d {
 		m.from.clear();
 	}
 
+	// A mesh of many triangles in pieces: its triangles in the order of their centres along a curve that keeps neighbours
+	// together (out), cut into runs - each with the sphere of its own vertices - and the runs in eights
+	bool SceneRenderer::CutIntoPieces(const uint8* positions, const size_t stride, const uint32 count, const uint32* indexData, const uint32 triangles, const Vec3 &lo, const Vec3 &hi,
+		std::vector<uint32> &out, std::vector<MeshGpu::Chunk> &chunks, std::vector<MeshGpu::Chunk> &groups)
+	{
+		chunks.clear(); groups.clear();
+		static const bool chunksOff = getenv("PYROS_CHUNKS_OFF") != nullptr;
+		const uint32 kChunkTriangles = 1024, kChunkGroup = 8;
+		if (chunksOff || triangles < kChunkTriangles * 2) return false;
+		const auto at = [&](const uint32 i) { const f32* p = (const f32*)(positions + (size_t)i * stride); return Vec3(p[0], p[1], p[2]); };
+		{
+			const Vec3 size(std::max(hi.x - lo.x, 1e-6f), std::max(hi.y - lo.y, 1e-6f), std::max(hi.z - lo.z, 1e-6f));
+			const auto spread = [](uint32 x) { x &= 1023; x = (x | (x << 16)) & 0x030000ff; x = (x | (x << 8)) & 0x0300f00f; x = (x | (x << 4)) & 0x030c30c3; x = (x | (x << 2)) & 0x09249249; return x; };
+			std::vector<std::pair<uint32, uint32> > order(triangles);
+			bool sound = true;
+			for (uint32 t = 0; t < triangles && sound; t++)
+			{
+				const uint32 a = indexData[t * 3], b = indexData[t * 3 + 1], c = indexData[t * 3 + 2];
+				if (a >= count || b >= count || c >= count) { sound = false; break; }
+				const Vec3 A = at(a), B = at(b), C = at(c);
+				const f32 cx = (A.x + B.x + C.x) / 3.f, cy = (A.y + B.y + C.y) / 3.f, cz = (A.z + B.z + C.z) / 3.f;
+				const uint32 qx = (uint32)std::min(1023.f, std::max(0.f, (cx - lo.x) / size.x * 1023.f)), qy = (uint32)std::min(1023.f, std::max(0.f, (cy - lo.y) / size.y * 1023.f)), qz = (uint32)std::min(1023.f, std::max(0.f, (cz - lo.z) / size.z * 1023.f));
+				order[t] = std::make_pair(spread(qx) | (spread(qy) << 1) | (spread(qz) << 2), t);
+			}
+			if (sound)
+			{
+				std::sort(order.begin(), order.end());
+				out.assign((size_t)triangles * 3, 0);
+				for (uint32 first = 0; first < triangles; first += kChunkTriangles)
+				{
+					const uint32 n = std::min(kChunkTriangles, triangles - first);
+					Vec3 clo(1e30f, 1e30f, 1e30f), chi(-1e30f, -1e30f, -1e30f);
+					for (uint32 k = 0; k < n; k++)
+						for (uint32 e = 0; e < 3; e++)
+						{
+							const uint32 vi = indexData[order[first + k].second * 3 + e];
+							out[(size_t)(first + k) * 3 + e] = vi;
+							const Vec3 p = at(vi);
+							clo = Vec3(std::min(clo.x, p.x), std::min(clo.y, p.y), std::min(clo.z, p.z)); chi = Vec3(std::max(chi.x, p.x), std::max(chi.y, p.y), std::max(chi.z, p.z));
+						}
+					MeshGpu::Chunk ch; ch.center = (clo + chi) * 0.5f; ch.radius = (chi - ch.center).magnitude(); ch.first = first * 3; ch.count = n * 3;
+					chunks.push_back(ch);
+				}
+				for (uint32 first = 0; first < chunks.size(); first += kChunkGroup)
+				{
+					const uint32 n = std::min(kChunkGroup, (uint32)chunks.size() - first);
+					Vec3 glo(1e30f, 1e30f, 1e30f), ghi(-1e30f, -1e30f, -1e30f);
+					for (uint32 k = 0; k < n; k++)
+					{
+						const MeshGpu::Chunk &ch = chunks[first + k];
+						glo = Vec3(std::min(glo.x, ch.center.x - ch.radius), std::min(glo.y, ch.center.y - ch.radius), std::min(glo.z, ch.center.z - ch.radius));
+						ghi = Vec3(std::max(ghi.x, ch.center.x + ch.radius), std::max(ghi.y, ch.center.y + ch.radius), std::max(ghi.z, ch.center.z + ch.radius));
+					}
+					MeshGpu::Chunk gr; gr.center = (glo + ghi) * 0.5f; gr.first = first; gr.count = n;
+					for (uint32 k = 0; k < n; k++) gr.radius = std::max(gr.radius, (chunks[first + k].center - gr.center).magnitude() + chunks[first + k].radius);
+					groups.push_back(gr);
+				}
+				return true;
+			}
+		}
+		return false;
+	}
+
 	SceneRenderer::MeshGpu* SceneRenderer::MeshFor(IGeometry* g)
 	{
 		if (shareFrom) return shareFrom->MeshFor(g);     // (the meshes of the view it is drawn beside: SetShareFrom)
@@ -6415,7 +6493,7 @@ namespace p3d {
 		// (another geometry made where a freed one was: not its buffers - made again)
 		if (m.geometryId != g->GetInstanceID())
 		{
-			for (gfx::Buffer b : { m.vertices, m.indices, m.colors, m.skin, m.sided, m.chunked }) if (b) device->Destroy(b);
+			for (gfx::Buffer b : { m.vertices, m.indices, m.colors, m.skin, m.sided, m.chunked, m.sidedChunked }) if (b) device->Destroy(b);
 			ForgetBuffers(g, m);
 			m = MeshGpu();
 			m.geometryId = g->GetInstanceID();
@@ -6522,58 +6600,12 @@ namespace p3d {
 		// into runs - each with the sphere of its own vertices
 		if (m.chunked) { device->Destroy(m.chunked); m.chunked = gfx::Buffer(); }
 		m.chunks.clear(); m.chunkGroups.clear();
-		static const bool chunksOff = getenv("PYROS_CHUNKS_OFF") != nullptr;
-		const uint32 kChunkTriangles = 1024, kChunkGroup = 8;
 		const uint32 triangles = (uint32)(indexCount / 3);
-		if (!chunksOff && !m.skin && triangles >= kChunkTriangles * 2)
+		std::vector<uint32> pieces;
+		if (!m.skin && CutIntoPieces((const uint8*)v.data(), sizeof(Vertex), count, indexData, triangles, lo, hi, pieces, m.chunks, m.chunkGroups))
 		{
-			const Vec3 size(std::max(hi.x - lo.x, 1e-6f), std::max(hi.y - lo.y, 1e-6f), std::max(hi.z - lo.z, 1e-6f));
-			const auto spread = [](uint32 x) { x &= 1023; x = (x | (x << 16)) & 0x030000ff; x = (x | (x << 8)) & 0x0300f00f; x = (x | (x << 4)) & 0x030c30c3; x = (x | (x << 2)) & 0x09249249; return x; };
-			std::vector<std::pair<uint32, uint32> > order(triangles);
-			bool sound = true;
-			for (uint32 t = 0; t < triangles && sound; t++)
-			{
-				const uint32 a = indexData[t * 3], b = indexData[t * 3 + 1], c = indexData[t * 3 + 2];
-				if (a >= count || b >= count || c >= count) { sound = false; break; }
-				const f32 cx = (v[a].p[0] + v[b].p[0] + v[c].p[0]) / 3.f, cy = (v[a].p[1] + v[b].p[1] + v[c].p[1]) / 3.f, cz = (v[a].p[2] + v[b].p[2] + v[c].p[2]) / 3.f;
-				const uint32 qx = (uint32)std::min(1023.f, std::max(0.f, (cx - lo.x) / size.x * 1023.f)), qy = (uint32)std::min(1023.f, std::max(0.f, (cy - lo.y) / size.y * 1023.f)), qz = (uint32)std::min(1023.f, std::max(0.f, (cz - lo.z) / size.z * 1023.f));
-				order[t] = std::make_pair(spread(qx) | (spread(qy) << 1) | (spread(qz) << 2), t);
-			}
-			if (sound)
-			{
-				std::sort(order.begin(), order.end());
-				std::vector<uint32> out((size_t)triangles * 3);
-				for (uint32 first = 0; first < triangles; first += kChunkTriangles)
-				{
-					const uint32 n = std::min(kChunkTriangles, triangles - first);
-					Vec3 clo(1e30f, 1e30f, 1e30f), chi(-1e30f, -1e30f, -1e30f);
-					for (uint32 k = 0; k < n; k++)
-						for (uint32 e = 0; e < 3; e++)
-						{
-							const uint32 vi = indexData[order[first + k].second * 3 + e];
-							out[(size_t)(first + k) * 3 + e] = vi;
-							clo = Vec3(std::min(clo.x, v[vi].p[0]), std::min(clo.y, v[vi].p[1]), std::min(clo.z, v[vi].p[2])); chi = Vec3(std::max(chi.x, v[vi].p[0]), std::max(chi.y, v[vi].p[1]), std::max(chi.z, v[vi].p[2]));
-						}
-					MeshGpu::Chunk ch; ch.center = (clo + chi) * 0.5f; ch.radius = (chi - ch.center).magnitude(); ch.first = first * 3; ch.count = n * 3;
-					m.chunks.push_back(ch);
-				}
-				for (uint32 first = 0; first < m.chunks.size(); first += kChunkGroup)
-				{
-					const uint32 n = std::min(kChunkGroup, (uint32)m.chunks.size() - first);
-					Vec3 glo(1e30f, 1e30f, 1e30f), ghi(-1e30f, -1e30f, -1e30f);
-					for (uint32 k = 0; k < n; k++)
-					{
-						const MeshGpu::Chunk &ch = m.chunks[first + k];
-						glo = Vec3(std::min(glo.x, ch.center.x - ch.radius), std::min(glo.y, ch.center.y - ch.radius), std::min(glo.z, ch.center.z - ch.radius));
-						ghi = Vec3(std::max(ghi.x, ch.center.x + ch.radius), std::max(ghi.y, ch.center.y + ch.radius), std::max(ghi.z, ch.center.z + ch.radius));
-					}
-					MeshGpu::Chunk gr; gr.center = (glo + ghi) * 0.5f; gr.first = first; gr.count = n;
-					for (uint32 k = 0; k < n; k++) gr.radius = std::max(gr.radius, (m.chunks[first + k].center - gr.center).magnitude() + m.chunks[first + k].radius);
-					m.chunkGroups.push_back(gr);
-				}
-				gfx::BufferDesc cb; cb.size = out.size() * sizeof(uint32); cb.usage = gfx::BufIndex; cb.debugName = "Renderer.Chunked";
-				m.chunked = device->CreateBuffer(cb, out.data());
-			}
+			gfx::BufferDesc cb; cb.size = pieces.size() * sizeof(uint32); cb.usage = gfx::BufIndex; cb.debugName = "Renderer.Chunked";
+			m.chunked = device->CreateBuffer(cb, pieces.data());
 		}
 		return &m;
 	}

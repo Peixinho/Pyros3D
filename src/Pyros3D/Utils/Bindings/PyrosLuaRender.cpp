@@ -586,6 +586,8 @@ namespace p3d {
 			// (its name before its passes' in renderer:gpuPasses())
 			"setName", [](SceneView &v, const std::string &n) { v.Renderer().SetName(n); },
 			"setSmallestDrawn", [](SceneView &v, f32 share) { v.Renderer().SetSmallestDrawn(share); },
+			// (nothing wholly further than so many metres along its way: SceneRenderer::SetFarthestDrawn; 0 all)
+			"setFarthestDrawn", [](SceneView &v, f32 metres) { v.Renderer().SetFarthestDrawn(metres); },
 			// (renderer:prepareMeshes(scene, ms): the scene's two-sided meshes worked out ahead, for every view - how many are left)
 			"prepareMeshes", [](SceneView &, SceneGraph* scene, sol::optional<f64> ms) { return (int)SceneRenderer::PrepareMeshes(scene, ms.value_or(4.0)); },
 			"setTransparentBackground", [](SceneView &v, bool on) { v.SetTransparentBackground(on); },
