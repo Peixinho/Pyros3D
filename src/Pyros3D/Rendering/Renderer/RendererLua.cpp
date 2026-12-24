@@ -48,6 +48,17 @@ namespace p3d {
 			// (what the last frame cost the GPU, pass by pass - the heaviest twelve: a game's own performance report from
 			// the machine it is slow on)
 			"setLocalShadowLimit", [](SceneRenderer &r, float reach, int most) { r.SetLocalShadowLimit(reach, (uint32)std::max(most, 0)); },
+			// renderer:gpuPasses(): { ["Scene"] = ms, ["Scene view/Scene"] = ms, ... } of the newest frame the GPU has finished -
+			// every view's, a second one's under its name -, and that frame's number (the same again: nothing new)
+			"gpuPasses", [](SceneRenderer &r, sol::this_state ts) {
+				const gfx::FrameStats &s = r.Stats();
+				sol::state_view lua(ts);
+				sol::table t = lua.create_table();
+				std::map<std::string, f64> sum;
+				for (const gfx::FrameStats::Pass &p : s.passes) sum[p.name] += p.gpuMs;
+				for (const std::pair<const std::string, f64> &p : sum) t[p.first] = p.second;
+				return std::make_tuple(t, (f64)s.frame, s.gpuSpanMs > 0.0 ? s.gpuSpanMs : s.gpuMs, r.CpuMilliseconds());
+			},
 			"gpuStats", [](SceneRenderer &r) {
 				const gfx::FrameStats &s = r.Stats();
 				std::vector<gfx::FrameStats::Pass> ps = s.passes;

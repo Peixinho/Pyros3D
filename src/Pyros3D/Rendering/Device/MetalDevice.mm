@@ -920,7 +920,7 @@ namespace p3d { namespace gfx {
 			CommandList* NewCommandList(const char* debugName) override
 			{
 				MetalCommandList* c = new MetalCommandList();
-				c->dev = this; c->name = debugName ? debugName : "list";
+				c->dev = this; c->name = debugName ? debugName : "";
 				c->cmd = [queue commandBufferWithUnretainedReferences];
 				c->cmd.label = @(c->name.c_str());
 				std::lock_guard<std::mutex> l(listsMutex);
@@ -1133,7 +1133,7 @@ namespace p3d { namespace gfx {
 					rp.sampleBufferAttachments[0].endOfFragmentSampleIndex = 2 * i + 1;
 					std::lock_guard<std::mutex> l(dev->statsMutex);
 					if (dev->passNames[f].size() <= i) dev->passNames[f].resize(i + 1);
-					dev->passNames[f][i] = p.debugName ? p.debugName : "pass";
+					dev->passNames[f][i] = (name.empty() ? std::string() : name + "/") + (p.debugName ? p.debugName : "pass");     // (whose: NewCommandList)
 				}
 			}
 			render = [cmd renderCommandEncoderWithDescriptor:rp];

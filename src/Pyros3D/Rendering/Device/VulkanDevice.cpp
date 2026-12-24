@@ -172,7 +172,7 @@ namespace p3d { namespace gfx {
 		const uint32_t kFrames = 2;
 		const uint32_t kDrawDataSlot = 256;
 		const uint64_t kDrawDataBytes = 8ull << 20;
-		const uint32_t kTimedPasses = 64;
+		const uint32_t kTimedPasses = 192;     // (a frame's, every view's: a mirror's and a probe's before the picture's own)
 		const uint32_t kSlotChunk = 64;
 
 		class VulkanDevice;
@@ -187,6 +187,7 @@ namespace p3d { namespace gfx {
 			uint32_t lDraws = 0, lSkipped = 0, lPipelines = 0, lBindGroups = 0, lDispatches = 0;
 			uint64_t slotNext = 0, slotEnd = 0;
 			int timedSlot = -1;
+			std::string group;     // (whose passes: NewCommandList's name, before each one's in the timings)
 			std::vector<uint32_t> attachments;      // textures this pass renders into (kept: their layout after)
 			// What is bound in this list now: the same again is not sent to the driver. Most of a frame's binds were of what
 			// was bound already - every draw set its mesh's buffers and its material's group, thousands a pass, each a call
@@ -518,7 +519,7 @@ namespace p3d { namespace gfx {
 				depth.clearValue.depthStencil.depth = p.depth.clear;
 				if (!w) { w = d->desc.width; h = d->desc.height; }
 			}
-			timedSlot = dev->TimedPass(p.debugName);
+			timedSlot = dev->TimedPass(group.empty() ? p.debugName : (group + "/" + (p.debugName ? p.debugName : "pass")).c_str());
 			if (dev->nvCheckpoints) vkCmdSetCheckpointNV(cmd, dev->CheckpointName(p.debugName));
 			VulkanDevice::Frame &f = dev->frames[dev->frame];
 			if (timedSlot >= 0) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, f.queries, timedSlot * 2);
@@ -1665,11 +1666,11 @@ namespace p3d { namespace gfx {
 			haveImage = false; f.acquireWaited = false;
 		}
 
-		CommandList* VulkanDevice::NewCommandList(const char*)
+		CommandList* VulkanDevice::NewCommandList(const char* name)
 		{
 			std::lock_guard<std::mutex> l(recordMutex);
 			Frame &f = frames[frame];
-			VulkanCommandList* c = new VulkanCommandList(); c->dev = this; c->cmd = FrameCommandBuffer();
+			VulkanCommandList* c = new VulkanCommandList(); c->dev = this; c->cmd = FrameCommandBuffer(); if (name) c->group = name;
 			if (caps.timestamps && !f.timed) { vkCmdResetQueryPool(c->cmd, f.queries, 0, kTimedPasses * 2); f.timed = true; }
 			lists.push_back(c);
 			return c;

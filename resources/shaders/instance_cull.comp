@@ -12,7 +12,7 @@ layout(set = 0, binding = 0, std140) uniform DrawData
 	vec4 sphere;          // the mesh's sphere: xyz its centre (its own space), w its radius
 	vec4 eye;             // xyz the eye, w the distance past which the set has faded out (0 none)
 	vec4 counts;          // x the instances, y 1: reset the arguments (a dispatch of one, first), z the mesh's index count,
-	                      // w a metre's height in pixels a metre off (0: no fade by size)
+	                      // w the smallest worth drawing: its radius over its distance (0: all)
 	vec4 lod;             // one level of a set drawn level by level per instance: x, y the distances it covers, z the
 	                      // crossfade band's share of a hand-over distance, w 1 on
 } uCull;
@@ -41,6 +41,8 @@ void main()
 	float r = uCull.sphere.w * scale;
 	// (faded out: past the set's far fade, nothing of it is drawn - its vertex stage shrinks it to a point)
 	if (uCull.eye.w > 0.0 && distance(c, uCull.eye.xyz) - r > uCull.eye.w) return;
+	// (a second, smaller picture's - a mirror's, a reflection probe's: what would be a few of its pixels left out)
+	if (uCull.counts.w > 0.0 && r < uCull.counts.w * distance(c, uCull.eye.xyz)) return;
 	for (int k = 0; k < 6; k++)
 		if (dot(uCull.planes[k].xyz, c) + uCull.planes[k].w < -r) return;
 	// (its level: by its own distance, this one's range - and across a band below each hand-over, both levels drawn,

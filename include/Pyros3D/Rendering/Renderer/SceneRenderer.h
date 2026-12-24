@@ -320,6 +320,9 @@ namespace p3d {
 		// A small view - a mirror, a monitor - drew its own four cascades over the light's whole reach, every caster out to it
 		// again: as much as the frame's own view. Not taken from the renderer a view follows
 		void SetSunShadowReach(const f32 reach) { sunShadowReach = reach; }
+		// The smallest thing worth drawing, its radius over its distance (0, as made: everything) - for a second view, a
+		// small picture: a mirror's far grass was drawn blade by blade into a strip 240 pixels high
+		void SetSmallestDrawn(const f32 share) { smallestDrawn = std::max(share, 0.f); }
 		f32 sunShadowReach = 0.f;
 		f32 localShadowReach = 1e9f; uint32 localShadowMost = 1024;
 		void SetRayTracedReflections(const bool on) { if (on != rtReflectionsOn) { rtReflectionsOn = on; targetWidth = 0; } }

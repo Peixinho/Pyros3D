@@ -348,7 +348,8 @@ namespace p3d { namespace gfx {
 
 		// ---- frames
 		virtual void BeginFrame() = 0;                        // waits for the frame N-2 slot
-		virtual CommandList* NewCommandList(const char* debugName) = 0;   // any thread, during the frame
+		// (any thread, during the frame; its name stands before its passes' in the timings - "Mirror/Scene" -, none: theirs alone)
+		virtual CommandList* NewCommandList(const char* debugName) = 0;
 		virtual void Submit(CommandList* const* lists, uint32_t count) = 0;   // in this order
 		virtual Texture AcquireBackbuffer() = 0;
 		virtual void Present() = 0;

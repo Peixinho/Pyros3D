@@ -4417,6 +4417,7 @@ namespace p3d {
 			if (it.impostor && it.material) { const Vec4 &imp = it.impostorData; dd[40] = 0.f; dd[41] = imp.z; dd[42] = 0.f; dd[43] = imp.y; }
 			dd[44] = cullEye.x; dd[45] = cullEye.y; dd[46] = cullEye.z; dd[47] = it.cullFade;
 			dd[48] = (f32)it.instanceCount; dd[49] = 1.f; dd[50] = (f32)(it.sided ? it.gpu->sidedCount : it.gpu->indexCount);
+			dd[51] = 2.f * smallestDrawn;     // (thousands of them - blades, leaves: gone at twice the size an object of its own is)
 			dd[52] = it.instanceLod.x; dd[53] = it.instanceLod.y; dd[54] = it.instanceLod.z; dd[55] = it.instanceLod.w;     // (its level's distances)
 			// (its arguments reset - the index count, nothing counted - then every instance tested)
 			cl->DrawData(dd, sizeof(dd));
@@ -7627,7 +7628,7 @@ namespace p3d {
 		// (how long the frame's recording, submit and present took - RT.Execute in perf.log, wherever it ran: on the render
 		// thread its scopes are not the frame thread's and would say nothing)
 		struct Took { std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now(); ~Took() { FrameProfiler::Instance().Counter("RT.Execute", std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t0).count()); } } took;
-		gfx::CommandList* cl = device->NewCommandList("Renderer");
+		gfx::CommandList* cl = device->NewCommandList(name == "The renderer" ? "" : name.c_str());     // (another view's passes told from the picture's own)
 		FrameProfiler::Instance().Begin("R.Execute");
 		graph.Execute(cl);
 		overlayFrameVertices.clear(); overlayFrameBatches.clear();     // (the next frame says its own)
