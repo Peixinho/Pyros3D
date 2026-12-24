@@ -150,6 +150,10 @@ namespace p3d {
 		// Posed by another's bones: a palette shared by every mesh of a component (its damage bones - SetDeformBones),
 		// sent once a frame however many of its meshes use it. NULL: its own (SkinningBones)
 		RenderingMesh* BonesFrom = NULL;
+		// (what such a palette holds, as a number - 0: not said. The same number is the same bones: the renderer sends them
+		// once and keeps them, for every component that has them, until they change)
+		uint64 SkinningHash = 0, DrawSkinningHash = 0;
+		uint64 HashToDraw() const { return (DrawBonesTakenAt == GameObject::s_drawEpoch && GameObject::s_drawEpoch != 0) ? DrawSkinningHash : SkinningHash; }
 		uint32 DrawBonesTakenAt = 0;
 		int32 DrawBoneSlot = -1;
 		const std::vector<Matrix> &BonesToDraw() const { return (DrawBonesTakenAt == GameObject::s_drawEpoch && GameObject::s_drawEpoch != 0) ? DrawSkinningBones : SkinningBones; }
@@ -972,6 +976,8 @@ namespace p3d {
 		std::map<IGeometry*, std::vector<uint32> > deformPalettes;
 		void NearestDeformBones(const f32* v, uint32* best, f32* weight) const;
 		void ApplyDeformBones();
+		void BindDeformMeshes();     // (the meshes not bound to the bones yet: a level of detail or a shadow made since)
+		void BindNewDeformMeshes();
 		std::vector<RenderingMesh*> DeformedMeshes() const;
 
 		// Skeleton

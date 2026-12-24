@@ -540,7 +540,8 @@ namespace p3d { namespace gfx {
 			timedSlot = dev->TimedPass(group.empty() ? p.debugName : (group + "/" + (p.debugName ? p.debugName : "pass")).c_str());
 			if (dev->nvCheckpoints) vkCmdSetCheckpointNV(cmd, dev->CheckpointName(p.debugName));
 			VulkanDevice::Frame &f = dev->frames[dev->frame];
-			if (timedSlot >= 0) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, f.queries, timedSlot * 2);
+			// (once all before it is done: what is between two passes - compute, copies - shows as the time between them)
+			if (timedSlot >= 0) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, f.queries, timedSlot * 2);
 			VkRenderingInfo ri = {}; ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
 			ri.renderArea = { { 0, 0 }, { w, h } }; ri.layerCount = 1;
 			ri.colorAttachmentCount = p.colorCount; ri.pColorAttachments = colors;
@@ -962,7 +963,10 @@ namespace p3d { namespace gfx {
 			VkExtent2D ext = sc.currentExtent.width != 0xFFFFFFFFu ? sc.currentExtent : VkExtent2D{ width, height };
 			width = ext.width; height = ext.height;
 			VkSwapchainCreateInfoKHR ci = {}; ci.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR; ci.surface = surface;
-			ci.minImageCount = std::min(std::max(3u, sc.minImageCount), sc.maxImageCount ? sc.maxImageCount : 8u);
+			// (PYROS_SWAP_IMAGES=n: more of them, to see whether the GPU waits for one)
+			static const char* wantImages = getenv("PYROS_SWAP_IMAGES");
+			const uint32_t images = wantImages ? (uint32_t)std::max(2, atoi(wantImages)) : 3u;
+			ci.minImageCount = std::min(std::max(images, sc.minImageCount), sc.maxImageCount ? sc.maxImageCount : 8u);
 			ci.imageFormat = chosen.format; ci.imageColorSpace = chosen.colorSpace; ci.imageExtent = ext; ci.imageArrayLayers = 1;
 			ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;     // (copied from: a test's capture)
 			ci.preTransform = sc.currentTransform; ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR; ci.presentMode = presentMode; ci.clipped = VK_TRUE;
@@ -1650,7 +1654,9 @@ namespace p3d { namespace gfx {
 			{
 				const std::chrono::steady_clock::time_point w0 = std::chrono::steady_clock::now();
 				Check(vkWaitForFences(device, 1, &f.fence, VK_TRUE, UINT64_MAX), "waiting for a frame");
-				FrameProfiler::NoteDisplayWait(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count());
+				const double w = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count();
+				FrameProfiler::NoteDisplayWait(w);
+				std::lock_guard<std::mutex> l(statsMutex); stats.waitedGpuMs += w;
 			}
 			for (std::function<void()> &r : f.retire) r();
 			f.retire.clear();
@@ -1662,11 +1668,18 @@ namespace p3d { namespace gfx {
 					std::lock_guard<std::mutex> l(statsMutex);
 					gpuStats.frame = frameNumber >= kFrames ? frameNumber - kFrames : 0; gpuStats.passes.clear(); gpuStats.gpuMs = 0.0;
 					uint64_t first = UINT64_MAX, last = 0;
-					for (size_t i = 0; i < f.names.size(); i++) if (ts[i * 2 + 1] > ts[i * 2]) { first = std::min(first, ts[i * 2]); last = std::max(last, ts[i * 2 + 1]); }
+					for (size_t i = 0; i < f.names.size(); i++) if (ts[i * 2 + 1] >= ts[i * 2]) { first = std::min(first, ts[i * 2]); last = std::max(last, ts[i * 2 + 1]); }
 					gpuStats.gpuSpanMs = last > first ? (last - first) * (double)timestampPeriod * 1e-6 : 0.0;
 					for (size_t i = 0; i < f.names.size(); i++)
 					{
 						FrameStats::Pass p; p.name = f.names[i]; p.gpuMs = ts[i * 2 + 1] > ts[i * 2] ? (ts[i * 2 + 1] - ts[i * 2]) * (double)timestampPeriod * 1e-6 : 0.0;
+						// (the time since the pass before it, in none: compute, copies, waits - under "+" and the pass it led to)
+						if (i > 0 && ts[i * 2] > ts[i * 2 - 1])
+						{
+							FrameStats::Pass g; g.name = "+" + (p.name.empty() ? std::string("end") : p.name); g.gpuMs = (ts[i * 2] - ts[i * 2 - 1]) * (double)timestampPeriod * 1e-6;
+							if (g.gpuMs >= 0.005) { gpuStats.passes.push_back(g); gpuStats.gpuMs += g.gpuMs; }
+						}
+						if (p.name.empty()) continue;
 						gpuStats.passes.push_back(p); gpuStats.gpuMs += p.gpuMs;
 					}
 				}
@@ -1691,7 +1704,11 @@ namespace p3d { namespace gfx {
 			std::lock_guard<std::mutex> l(recordMutex);
 			Frame &f = frames[frame];
 			VulkanCommandList* c = new VulkanCommandList(); c->dev = this; c->cmd = FrameCommandBuffer(); if (name) c->group = name;
-			if (caps.timestamps && !f.timed) { vkCmdResetQueryPool(c->cmd, f.queries, 0, kTimedPasses * 2); f.timed = true; }
+			if (caps.timestamps && !f.timed) { vkCmdResetQueryPool(c->cmd, f.queries, 0, kTimedPasses * 2); f.timed = true;
+				// (the frame's start on the GPU: what comes before its first pass counted too)
+				const int at = TimedPass("");
+				if (at >= 0) { vkCmdWriteTimestamp2(c->cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, f.queries, at * 2); vkCmdWriteTimestamp2(c->cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, f.queries, at * 2 + 1); }
+			}
 			lists.push_back(c);
 			return c;
 		}
@@ -1780,6 +1797,11 @@ namespace p3d { namespace gfx {
 					}
 				}
 				Transition(cmd, back, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+				if (f.timed)
+				{
+					const int at = TimedPass("");
+					if (at >= 0) { vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, f.queries, at * 2); vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, f.queries, at * 2 + 1); }
+				}
 				vkEndCommandBuffer(cmd);
 				f.pending.push_back(cmd);
 			}
@@ -1967,7 +1989,11 @@ namespace p3d { namespace gfx {
 			Frame &f = frames[frame];
 			const std::chrono::steady_clock::time_point a0 = std::chrono::steady_clock::now();
 			VkResult r = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, f.acquired, VK_NULL_HANDLE, &imageIndex);
-			FrameProfiler::NoteDisplayWait(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a0).count());
+			{
+				const double w = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a0).count();
+				FrameProfiler::NoteDisplayWait(w);
+				std::lock_guard<std::mutex> l(statsMutex); stats.waitedImageMs += w;
+			}
 			Check(r, "acquiring the window's image");
 			if (r == VK_ERROR_OUT_OF_DATE_KHR) { if (!CreateSwapchain()) fprintf(stderr, "Vulkan: the window's images could not be made again\n"); return Texture(); }
 			if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return Texture();
@@ -2003,6 +2029,7 @@ namespace p3d { namespace gfx {
 			const double d = std::chrono::duration<double, std::milli>(shown - lastShown).count();
 			{
 				std::lock_guard<std::mutex> l(statsMutex);
+				stats.waitedTurnMs += std::chrono::duration<double, std::milli>(shown - ready).count();
 				if (lastGap > 0.0) { stats.shownFrames++; stats.shownUneven += std::fabs(d - lastGap); if (std::fabs(d - lastGap) > 0.35 * paceMs) stats.shownJerks++; }
 			}
 			lastGap = d; lastShown = shown;
@@ -2059,7 +2086,7 @@ namespace p3d { namespace gfx {
 		const FrameStats &VulkanDevice::LastFrameStats()
 		{
 			std::lock_guard<std::mutex> l(statsMutex);
-			stats.frame = gpuStats.frame; stats.passes = gpuStats.passes; stats.gpuMs = gpuStats.gpuMs;
+			stats.frame = gpuStats.frame; stats.passes = gpuStats.passes; stats.gpuMs = gpuStats.gpuMs; stats.gpuSpanMs = gpuStats.gpuSpanMs;
 			return stats;
 		}
 	}

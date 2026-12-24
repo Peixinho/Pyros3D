@@ -52,8 +52,12 @@ namespace p3d {
 			// which each interval differed from the one before, summed, and how many by over a third of a frame - since the start
 			"setFramePacing", [](SceneRenderer &r, const bool on) { r.SetFramePacing(on); },
 			"shown", [](SceneRenderer &r) { const gfx::FrameStats &s = r.Stats(); return std::make_tuple((f64)s.shownFrames, s.shownUneven, (f64)s.shownJerks); },
+			// renderer:waited(): ms the processor waited since the start - for the GPU (long: it is what limits the frame rate),
+			// for an image of the window's, for a frame's turn to be shown
+			"waited", [](SceneRenderer &r) { const gfx::FrameStats &s = r.Stats(); return std::make_tuple(s.waitedGpuMs, s.waitedImageMs, s.waitedTurnMs); },
 			// renderer:gpuPasses(): { ["Scene"] = ms, ["Scene view/Scene"] = ms, ... } of the newest frame the GPU has finished -
-			// every view's, a second one's under its name -, and that frame's number (the same again: nothing new)
+			// every view's, a second one's under its name -, and that frame's number (the same again: nothing new).
+			// "+Scene": the time between the pass before and that one - compute, copies, waits
 			"gpuPasses", [](SceneRenderer &r, sol::this_state ts) {
 				const gfx::FrameStats &s = r.Stats();
 				sol::state_view lua(ts);

@@ -806,6 +806,11 @@ namespace p3d {
 		gfx::Texture hdr, depth, msaaColor, hdrPrevious;
 		// The bones of this frame's skinned draws, one palette (a slot of it a frame in flight)
 		gfx::Buffer bonePalette; std::vector<Matrix> boneScratch; bool warnedBones = false;
+		// (palettes that hold still - a bent car's: sent once, in the buffer's part past the frames' own, by what they hold -
+		// RenderingMesh::SkinningHash - and kept while something is drawn with them. Where each is, and when last used)
+		struct KeptBones { uint32 at, count; uint64 used; };
+		std::unordered_map<uint64, KeptBones> keptBones;
+		uint32 KeepBones(const uint64 hash, const std::vector<Matrix> &bones);
 		std::unordered_map<const RenderingMesh*, uint32> sharedBoneBase;     // (a shared palette - RenderingMesh::BonesFrom - where this frame sent it)
 		gfx::Shader surfaceSkinVS, depthSkinVS, shadowSkinVS, shadowSkinAlphaVS;
 		gfx::Pipeline depthSkinPipeline, shadowSkinPipeline, shadowSkinAlphaPipeline;

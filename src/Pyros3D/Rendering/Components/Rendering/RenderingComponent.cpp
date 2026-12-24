@@ -67,7 +67,7 @@ namespace p3d {
 		{
 			RenderingMesh* m = g_bonesForDraw[i];
 			if (m == NULL) continue;
-			m->DrawSkinningBones = m->SkinningBones;
+			m->DrawSkinningBones = m->SkinningBones; m->DrawSkinningHash = m->SkinningHash;
 			m->DrawShadowSkinningBones = m->ShadowSkinningBones;
 			m->DrawBonesTakenAt = GameObject::s_drawEpoch;
 			m->DrawBoneSlot = -1;
@@ -262,6 +262,7 @@ namespace p3d {
 		LODDistances.push_back(Distance);
 		LOD = true;
 		lodRenderables.push_back(renderable);
+		BindNewDeformMeshes();
 	}
 
 	void RenderingComponent::AddLOD(const std::shared_ptr<Renderable> &renderable, const f32 Distance, const ShaderOptions MaterialOptions)
@@ -293,6 +294,7 @@ namespace p3d {
 		LODDistances.push_back(Distance);
 		LOD = true;
 		lodRenderables.push_back(renderable);
+		BindNewDeformMeshes();
 	}
 
 	void RenderingComponent::AddLODOwnMaterials(const std::shared_ptr<Renderable> &renderable, const f32 Distance)
@@ -322,6 +324,7 @@ namespace p3d {
 		lodRenderables.push_back(renderable);
 		lodOwnMaterials.resize(LODLVL + 1, false);
 		lodOwnMaterials[LODLVL] = true;
+		BindNewDeformMeshes();
 	}
 
 	void RenderingComponent::AddHiddenLOD()
@@ -459,6 +462,21 @@ namespace p3d {
 							if (dx * dx + dy * dy + dz * dz <= radius * radius) deformNear[i].push_back(b);
 						}
 		}
+		BindDeformMeshes();
+	}
+
+	// A level of detail or a shadow's mesh made after the bones were set (the automatic levels are, the first time the
+	// component is drawn): bound to them too, and bent as the rest is. (They were not: a wrecked car was whole again from
+	// thirty metres on, and bent as it came near)
+	void RenderingComponent::BindNewDeformMeshes()
+	{
+		if (deformBones.empty() || deformRadius <= 0.f) return;
+		BindDeformMeshes();
+		for (const uint8 m : deformMoved) if (m) { ApplyDeformBones(); break; }
+	}
+
+	void RenderingComponent::BindDeformMeshes()
+	{
 		std::set<IGeometry*> done;
 		for (RenderingMesh* rm : DeformedMeshes())
 		{
@@ -549,6 +567,11 @@ namespace p3d {
 		// stays unposed - drawn as it was, batched as it was)
 		if (!deformPalette) deformPalette = new RenderingMesh();
 		deformPalette->SkinningBones = deformMatrices;
+		{
+			uint64 h = 1469598103934665603ull ^ (uint64)nb;
+			for (const Matrix &m : deformMatrices) { uint64 w[8]; memcpy(w, m.m, sizeof(w)); for (int k = 0; k < 8; k++) { h = (h ^ w[k]) * 1099511628211ull; h ^= h >> 29; } }
+			deformPalette->SkinningHash = h ? h : 1;
+		}
 		RenderingMesh::NoteBonesForDraw(deformPalette);
 		for (RenderingMesh* rm : DeformedMeshes())
 		{
@@ -758,7 +781,7 @@ namespace p3d {
 		std::fill(deformMoved.begin(), deformMoved.end(), (uint8)0);
 		for (Matrix &m : deformMatrices) m = Matrix();
 		for (RenderingMesh* rm : DeformedMeshes()) if (rm->BonesFrom == deformPalette) rm->BonesFrom = NULL;
-		if (deformPalette) { deformPalette->SkinningBones.clear(); RenderingMesh::NoteBonesForDraw(deformPalette); }
+		if (deformPalette) { deformPalette->SkinningBones.clear(); deformPalette->SkinningHash = 0; RenderingMesh::NoteBonesForDraw(deformPalette); }
 	}
 
 	bool RenderingComponent::AddSimplifiedLOD(const f32 ratio, const f32 reach)
@@ -1030,6 +1053,7 @@ namespace p3d {
 			m->renderingComponent = this;
 			shadowMeshes.push_back(m);
 		}
+		BindNewDeformMeshes();
 	}
 
 	bool RenderingComponent::SetShadowDetail(const f32 ratio)

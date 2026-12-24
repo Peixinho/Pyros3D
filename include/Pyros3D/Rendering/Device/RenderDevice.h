@@ -259,6 +259,9 @@ namespace p3d { namespace gfx {
 		// How evenly the frames were shown, since the start: how many, the sum of how much each interval differed from the
 		// one before (ms), and how many differed by more than a third of a frame - a jerk the eye sees
 		uint64_t shownFrames = 0, shownJerks = 0; double shownUneven = 0.0;
+		// What the processor waited for, since the start, ms: the GPU to finish an earlier frame (long: the GPU is what
+		// limits the frame rate; none: the processor is), an image of the window's, and its turn to be shown (SetFramePacing)
+		double waitedGpuMs = 0.0, waitedImageMs = 0.0, waitedTurnMs = 0.0;
 	};
 
 	class Device {

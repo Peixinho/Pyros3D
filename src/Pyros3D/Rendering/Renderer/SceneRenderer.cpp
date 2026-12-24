@@ -809,6 +809,7 @@ namespace p3d {
 		const uint32 kMaxLights = 1024;
 		const uint32 kMaxBones = 40960;         // (a frame's skinned draws' bones, at most: a grid of cars bent in crashes - a
 		                                        // palette of some 2000 each - with the people and the drivers' bodies; 2.6 MB a frame)
+		const uint32 kKeptBones = 163840;       // (and those kept from one frame to the next - bent cars', some 5400 each: thirty of them; 10 MB)
 		const uint32 kLightDataSlot = (16 + kMaxLights * sizeof(LightData) + 255) / 256 * 256;     // (rounded up to 256: a dynamic offset)
 		static_assert(kLightDataSlot % 256 == 0, "a light slot must be 256-byte aligned");
 
@@ -1004,7 +1005,7 @@ namespace p3d {
 		gfx::BufferDesc cb; cb.size = 256 * kShadowSlots * kFramesInFlight; cb.usage = gfx::BufUniform; cb.memory = gfx::Memory::Upload; cb.debugName = "Renderer.Cascades";
 		cascadeData = device->CreateBuffer(cb);
 		{
-			gfx::BufferDesc bp; bp.size = (uint64)kMaxBones * 64 * kFramesInFlight; bp.usage = gfx::BufStorage; bp.memory = gfx::Memory::Upload; bp.debugName = "Renderer.Bones";
+			gfx::BufferDesc bp; bp.size = ((uint64)kMaxBones * kFramesInFlight + kKeptBones) * 64; bp.usage = gfx::BufStorage; bp.memory = gfx::Memory::Upload; bp.debugName = "Renderer.Bones";
 			bonePalette = device->CreateBuffer(bp);
 		}
 		gfx::BufferDesc sb; sb.size = kShadowDataSlot * kFramesInFlight; sb.usage = gfx::BufUniform; sb.memory = gfx::Memory::Upload; sb.debugName = "Renderer.ShadowData";
@@ -5646,6 +5647,11 @@ namespace p3d {
 				{
 					const std::unordered_map<const RenderingMesh*, uint32>::const_iterator sent = rm->BonesFrom ? sharedBoneBase.find(from) : sharedBoneBase.end();
 					if (sent != sharedBoneBase.end()) { it.skinned = true; it.boneBase = sent->second; }
+					else if (rm->BonesFrom && from->HashToDraw() && (it.boneBase = KeepBones(from->HashToDraw(), bones)) != 0)
+					{
+						it.skinned = true;
+						sharedBoneBase[from] = it.boneBase;
+					}
 					else if (boneScratch.size() + bones.size() <= kMaxBones)
 					{
 						it.skinned = true;
@@ -6810,6 +6816,30 @@ namespace p3d {
 		st.seen = true; st.revision = probeRevision; st.seenFrom = probeAt;
 		probeFilterSlot = (uint32)st.slot;
 		if (!next->IsLive()) echo("INFO: Renderer - reflection probe '" + next->GetOwner()->GetName() + "' seen, into block " + std::to_string(st.slot));
+	}
+
+	// Where in the bone buffer these are, sent if they are not there yet; 0: no room (sent with the frame's own, then).
+	// What no frame under way reads any more makes room for the new.
+	uint32 SceneRenderer::KeepBones(const uint64 hash, const std::vector<Matrix> &bones)
+	{
+		const uint32 n = (uint32)bones.size(), first = kMaxBones * kFramesInFlight;
+		std::unordered_map<uint64, KeptBones>::iterator have = keptBones.find(hash);
+		if (have != keptBones.end() && have->second.count == n) { have->second.used = frameNumber; return have->second.at; }
+		if (n > kKeptBones || have != keptBones.end()) return 0;
+		std::vector<std::pair<uint32, uint32> > taken;
+		for (std::unordered_map<uint64, KeptBones>::iterator i = keptBones.begin(); i != keptBones.end();)
+		{
+			if (i->second.used + kFramesInFlight + 1 < frameNumber) { i = keptBones.erase(i); continue; }
+			taken.push_back(std::make_pair(i->second.at, i->second.count)); ++i;
+		}
+		std::sort(taken.begin(), taken.end());
+		uint32 at = first;
+		for (const std::pair<uint32, uint32> &t : taken) { if (t.first - at >= n) break; at = t.first + t.second; }
+		if (at + n > first + kKeptBones) return 0;
+		device->Upload(bonePalette, (uint64)at * 64, bones.data(), (uint64)n * 64);
+		KeptBones k; k.at = at; k.count = n; k.used = frameNumber;
+		keptBones[hash] = k;
+		return at;
 	}
 
 	void SceneRenderer::SetRenderThread(const bool on)
