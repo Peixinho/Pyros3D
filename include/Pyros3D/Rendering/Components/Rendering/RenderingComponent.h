@@ -389,6 +389,21 @@ namespace p3d {
 		// bends the shape round it plus `crumple` radians a metre pushed about an axis of its own (folds). Added to what
 		// it had; the GPU's skin then follows. Returns how many bones moved.
 		uint32 PushDeformBones(const Vec3 &centre, const Vec3 &direction, const f32 depth, const f32 radius, const f32 reach, const f32 buckle, const f32 crumple);
+		// How far each bone gives, 0 (rigid) .. 1 (soft) - what is built to hold among what is built to crush: a car's cabin
+		// between its two ends. CrushDeformBones' alone; none given: all soft
+		void SetDeformBoneStrength(const std::vector<f32> &gives) { deformGives = gives; }
+		// A crash, as sheet metal takes it: what is within `radius` across `direction` of `centre` pushed along it by
+		// `depth` - flat over the middle of it, as against a wall, eased at the edges - and less and less to `reach`
+		// behind; there folded, in creases `fold` metres apart that run right across it, out and in by turns, `height`
+		// (a share of the depth) high. Nothing random: neighbours move together, a panel stays a panel. Each bone by how
+		// much it gives, no further than `most` in all however often it is struck. Returns how many moved.
+		uint32 CrushDeformBones(const Vec3 &centre, const Vec3 &direction, const f32 depth, const f32 radius, const f32 reach, const f32 fold, const f32 height, const f32 most);
+		// What does not crush among it - a car's wheels: boxes (centre, half size) that CrushDeformBones' blows push whole, by
+		// `give` of the push and no further than `most`, that the shape folds against and does not go through, and that what
+		// is close round them goes with. DeformSolidMove: how far one has been pushed. ClearDeformBoneMoves puts them back
+		struct DeformSolid { Vec3 centre, half; f32 give = 0.4f, most = 0.16f; Vec3 move; };
+		void SetDeformSolids(const std::vector<DeformSolid> &solids) { deformSolids = solids; }
+		Vec3 DeformSolidMove(const uint32 i) const { return i < deformSolids.size() ? deformSolids[i].move : Vec3(); }
 		// Where a point of its meshes' own space is now - the bones' moves at it, as its vertices there are (a lamp, an
 		// exhaust's flame on a bent body)
 		Vec3 DeformPoint(const Vec3 &p) const;
@@ -944,11 +959,15 @@ namespace p3d {
 		// (Deform, the cage: each geometry's shape as made, what Deform added to each vertex, and its box as made)
 		// (SetDeformBones: the bones, and for each geometry bound the bones its own bone numbers are)
 		std::vector<Vec3> deformBones, deformMove, deformTurn, deformCrumple;
+		std::vector<f32> deformGives;
+		std::vector<DeformSolid> deformSolids;
+		Vec3 AgainstDeformSolids(const Vec3 &P, const Vec3 &d) const;
+		void TurnDeformBones(const std::vector<uint32> &pushed);
 		RenderingMesh* deformPalette = NULL;     // (every bone's matrix, one palette its posed meshes share - RenderingMesh::BonesFrom)
 		std::vector<std::vector<uint32> > deformNear;     // (each bone's neighbours: its turn from how they moved)
 		std::vector<Matrix> deformMatrices;
 		std::vector<uint8> deformMoved;
-		f32 deformRadius = 0.f, deformCell = 0.f; Vec3 deformLo; int32 deformN[3] = { 0, 0, 0 };
+		f32 deformRadius = 0.f, deformCell = 0.f; Vec3 deformLo, deformHi; int32 deformN[3] = { 0, 0, 0 };
 		std::vector<std::vector<uint32> > deformCells;
 		std::map<IGeometry*, std::vector<uint32> > deformPalettes;
 		void NearestDeformBones(const f32* v, uint32* best, f32* weight) const;

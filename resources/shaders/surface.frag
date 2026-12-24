@@ -793,7 +793,7 @@ vec3 WearToWorld(vec3 v) { return vec3(dot(uDraw.normalRows[0].xyz, v), dot(uDra
 // Glass worn (GenericShaderMaterial::SetWearMap's second argument - a lamp's lens, what is lit behind it): it does not
 // dent, it breaks. The wear map's last row, texel 6: how broken the glass is at the object's four corners, 0 whole .. 1
 // gone - x front left, y front right, z rear left, w rear right (front: -z, left: -x; texel 7 x: from how far along z
-// off the middle). See-through, it falls out in jagged pieces, cracks in what is left; solid - the lamp's inside - it is
+// off the middle; y: up to how high, 0 any - lamps' covers of the same glass as the windows over them). See-through, it falls out in jagged pieces, cracks in what is left; solid - the lamp's inside - it is
 // dark and smashed. Either way it no longer shines.
 void BreakGlass(inout SurfaceData s)
 {
@@ -802,10 +802,11 @@ void BreakGlass(inout SurfaceData s)
 	if (H < 1 || ts.x < 8) return;
 	vec4 g = texelFetch(sampler2D(uHeightMap, uLinearClamp), ivec2(6, H), 0);
 	if (max(max(g.x, g.y), max(g.z, g.w)) < 0.01) return;
-	float from = texelFetch(sampler2D(uHeightMap, uLinearClamp), ivec2(7, H), 0).x;
+	vec2 lim = texelFetch(sampler2D(uHeightMap, uLinearClamp), ivec2(7, H), 0).xy;
+	float from = lim.x;
 	vec3 d = vWorldPosition - uDraw.model[3].xyz;
 	vec3 o = d.x * uDraw.normalRows[0].xyz + d.y * uDraw.normalRows[1].xyz + d.z * uDraw.normalRows[2].xyz;
-	if (abs(o.z) < from) return;
+	if (abs(o.z) < from || (lim.y > 0.0 && o.y > lim.y)) return;
 	float k = o.z < 0.0 ? (o.x < 0.0 ? g.x : g.y) : (o.x < 0.0 ? g.z : g.w);
 	if (k < 0.01) return;
 	s.emission = vec3(0.0);
@@ -819,18 +820,17 @@ void BreakGlass(inout SurfaceData s)
 		float l = distance(q, p);
 		if (l < a) { b = a; a = l; best = c; } else if (l < b) b = l;
 	}
-	float edge = 1.0 - smoothstep(0.02, 0.09, b - a), gone = step(WearHash(best + 41.3), 0.25 + 0.6 * k);
+	float edge = 1.0 - smoothstep(0.012, 0.045, b - a), gone = step(WearHash(best + 41.3), 0.45 + 0.5 * k);
 	if (s.alpha < 0.95)
 	{
 		if (gone > 0.5) discard;
-		s.albedo = mix(s.albedo, vec3(0.62, 0.65, 0.65), edge);
-		s.alpha = max(s.alpha, 0.18 + 0.6 * edge);
+		s.albedo = mix(s.albedo, vec3(0.34, 0.37, 0.37), edge * 0.7);
+		s.alpha = max(s.alpha, 0.10 + 0.28 * edge);
 		s.roughness = mix(s.roughness, 0.4, edge);
 	}
 	else
 	{
 		s.albedo *= mix(0.30, 0.10, gone);
-		s.albedo = mix(s.albedo, vec3(0.30, 0.31, 0.31), edge * (1.0 - gone) * 0.7);
 		s.metallic *= 0.3; s.roughness = max(s.roughness, 0.55);
 	}
 }

@@ -433,7 +433,7 @@ namespace p3d {
 		// (the bones in a grid of cells as big as the radius: a vertex looks in the 27 round its own)
 		Vec3 lo(1e30f, 1e30f, 1e30f), hi(-1e30f, -1e30f, -1e30f);
 		for (const Vec3 &b : points) { lo = Vec3(std::min(lo.x, b.x), std::min(lo.y, b.y), std::min(lo.z, b.z)); hi = Vec3(std::max(hi.x, b.x), std::max(hi.y, b.y), std::max(hi.z, b.z)); }
-		deformLo = lo;
+		deformLo = lo; deformHi = lo; for (const Vec3 &p : points) { deformHi.x = std::max(deformHi.x, p.x); deformHi.y = std::max(deformHi.y, p.y); deformHi.z = std::max(deformHi.z, p.z); }
 		const f32 l[3] = { lo.x, lo.y, lo.z }, h[3] = { hi.x, hi.y, hi.z };
 		for (int a = 0; a < 3; a++) deformN[a] = (int32)((h[a] - l[a]) / radius) + 1;
 		deformCells.assign((size_t)deformN[0] * deformN[1] * deformN[2], std::vector<uint32>());
@@ -606,10 +606,17 @@ namespace p3d {
 			pushed.push_back(i);
 		}
 		if (pushed.empty()) return 0;
+		TurnDeformBones(pushed);
+		ApplyDeformBones();
+		return (uint32)pushed.size();
+	}
+	void RenderingComponent::TurnDeformBones(const std::vector<uint32> &pushed)
+	{
 		// (and turned as the shape bends round it: from how its neighbours moved against it - for a turn w, each
 		// neighbour at r moved w x r more, and r x (w x r) over |r|^2, averaged about it, is 2/3 of w)
-		std::set<uint32> turnThese(pushed.begin(), pushed.end());
-		for (uint32 i : pushed) for (uint32 j : deformNear[i]) turnThese.insert(j);
+		std::vector<uint32> turnThese; std::vector<uint8_t> in(deformBones.size(), 0);
+		const auto add = [&](const uint32 b) { if (!in[b]) { in[b] = 1; turnThese.push_back(b); } };
+		for (uint32 i : pushed) { add(i); for (uint32 j : deformNear[i]) add(j); }
 		for (uint32 i : turnThese)
 		{
 			f32 w[3] = { 0, 0, 0 }; uint32 n = 0;
@@ -625,6 +632,100 @@ namespace p3d {
 			}
 			deformTurn[i] = n ? Vec3(w[0], w[1], w[2]) * (1.5f / (f32)n) : Vec3();
 		}
+	}
+	// A bone at P that would move by d: what it moves by with the solids in the way
+	Vec3 RenderingComponent::AgainstDeformSolids(const Vec3 &P, const Vec3 &d0) const
+	{
+		Vec3 d = d0;
+		for (const DeformSolid &s : deformSolids)
+		{
+			const f32 p[3] = { P.x - s.centre.x, P.y - s.centre.y, P.z - s.centre.z }, h[3] = { s.half.x, s.half.y, s.half.z };
+			// (how far from it: what is close goes with it - an arch stays round its wheel)
+			f32 out2 = 0.f;
+			for (int a = 0; a < 3; a++) { const f32 o = std::max(0.f, std::fabs(p[a]) - h[a]); out2 += o * o; }
+			const f32 k = std::max(0.f, std::min(1.f, (std::sqrt(out2) - 0.06f) / 0.30f)), own = k * k * (3.f - 2.f * k);
+			d = s.move + (d - s.move) * own;
+			// (and what comes at it from further off stops at it, some of the way short: sheet has a thickness, folded)
+			const f32 m[3] = { d.x - s.move.x, d.y - s.move.y, d.z - s.move.z }, g[3] = { h[0] + 0.04f, h[1] + 0.22f, h[2] + 0.05f };
+			f32 in = 0.f, leave = 1.f; bool meets = true, inside = true;
+			for (int a = 0; a < 3 && meets; a++)
+			{
+				if (std::fabs(p[a]) > g[a]) inside = false;
+				if (std::fabs(m[a]) < 1e-6f) { if (std::fabs(p[a]) > g[a]) meets = false; continue; }
+				f32 t0 = (-g[a] - p[a]) / m[a], t1 = (g[a] - p[a]) / m[a];
+				if (t0 > t1) std::swap(t0, t1);
+				in = std::max(in, t0); leave = std::min(leave, t1);
+				if (in > leave) meets = false;
+			}
+			if (meets && !inside) d = s.move + (d - s.move) * (in * 0.9f);
+		}
+		return d;
+	}
+	uint32 RenderingComponent::CrushDeformBones(const Vec3 &centre, const Vec3 &direction, const f32 depth, const f32 radius, const f32 reach, const f32 fold, const f32 height, const f32 most)
+	{
+		const size_t nb = deformBones.size();
+		if (!nb || depth <= 0.f || radius <= 0.f) return 0;
+		PYROS_PROFILE_SCOPE("RC.CrushDeformBones");
+		const auto ease = [](const f32 t) { const f32 k = std::max(0.f, std::min(1.f, t)); return k * k * (3.f - 2.f * k); };
+		const Vec3 mid = (deformLo + deformHi) * 0.5f;
+		const bool strengths = deformGives.size() == nb;
+		std::vector<uint32> pushed;
+		// (the solids first, each by its near face: then the shape against them where they are now)
+		for (DeformSolid &s : deformSolids)
+		{
+			const Vec3 q = s.centre - centre;
+			const f32 deep = std::fabs(direction.x) * s.half.x + std::fabs(direction.y) * s.half.y + std::fabs(direction.z) * s.half.z;
+			const f32 middle = q.dotProduct(direction), along = middle - deep;
+			const f32 lat = std::max(0.f, (q - direction * middle).magnitude() - 0.3f);
+			if (along >= reach || middle < 0.f || lat >= radius) continue;
+			const f32 across = 1.f - ease((lat / radius - 0.35f) / 0.65f), behind = along <= 0.f ? 1.f : 1.f - ease(along / reach);
+			const f32 had = std::max(0.f, s.move.dotProduct(direction));
+			s.move = s.move + direction * (depth * across * behind * s.give * std::max(0.f, 1.f - had / std::max(0.01f, s.most)));
+			const f32 far = s.move.magnitude();
+			if (far > s.most) s.move = s.move * (s.most / far);
+		}
+		for (uint32 i = 0; i < (uint32)nb; i++)
+		{
+			const Vec3 &P = deformBones[i];
+			const Vec3 q = P - centre;
+			const f32 along = q.dotProduct(direction);
+			if (along >= reach) continue;
+			const Vec3 side = q - direction * along;
+			const f32 lat = side.magnitude();
+			if (lat >= radius) continue;
+			const f32 give = strengths ? deformGives[i] : 1.f;
+			if (give <= 0.f) continue;
+			const f32 across = 1.f - ease((lat / radius - 0.35f) / 0.65f);           // (flat over the middle third)
+			const f32 behind = along <= 0.f ? 1.f : 1.f - ease(along / reach);        // (and eased out into the car)
+			Vec3 &d = deformMove[i];
+			// (what it has given already, and the most it may: each blow finds it harder)
+			const f32 limit = std::max(0.02f, most * give), had = std::max(0.f, d.dotProduct(direction));
+			const f32 m = depth * across * behind * give * std::max(0.f, 1.f - had / limit);
+			if (m < 1e-5f) continue;
+			d = d + direction * m;
+			// (the folds: out from the car's middle and in again, along the way it was pushed - the same place each time,
+			// from where the bone stands, not from where the blow fell: the next push deepens the crease that is there)
+			if (height > 0.f && fold > 0.01f)
+			{
+				Vec3 out = P - mid; out = out - direction * out.dotProduct(direction);
+				const f32 ol = out.magnitude();
+				if (ol > 0.05f)
+				{
+					out = out * (1.f / ol);
+					const f32 phase = (P.dotProduct(direction) + 0.35f * (P.x + P.y * 0.5f) * (direction.z < 0.f ? 1.f : -1.f)) / fold;
+					// (nearer a fold than a wave: flat between the creases, and narrower out than in)
+					const f32 c = std::cos(phase * 6.2831853f), crease = 0.55f * c + 0.45f * (2.f * std::fabs(phase - std::floor(phase) - 0.5f) * 2.f - 1.f);
+					const f32 folding = 4.f * behind * (1.f - behind) * 0.75f + 0.25f * behind;
+					const f32 h = m * height * folding * crease;
+					const f32 off = d.dotProduct(out), high = 0.16f * give;
+					d = d + out * (std::max(-high, std::min(high, off + h)) - off);
+				}
+			}
+			if (!deformSolids.empty()) d = AgainstDeformSolids(P, d);
+			pushed.push_back(i);
+		}
+		if (pushed.empty()) return 0;
+		TurnDeformBones(pushed);
 		ApplyDeformBones();
 		return (uint32)pushed.size();
 	}
@@ -650,6 +751,7 @@ namespace p3d {
 	void RenderingComponent::ClearDeformBoneMoves()
 	{
 		if (getenv("PYROS_DEFORM_TRACE")) fprintf(stderr, "[deform] %p clear: %zu bones\n", (void*)this, deformBones.size());
+		for (DeformSolid &o : deformSolids) o.move = Vec3();
 		std::fill(deformMove.begin(), deformMove.end(), Vec3());
 		std::fill(deformTurn.begin(), deformTurn.end(), Vec3());
 		std::fill(deformCrumple.begin(), deformCrumple.end(), Vec3());

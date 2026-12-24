@@ -684,6 +684,26 @@ namespace p3d {
 				"clearDeformBoneMoves", [](LUA_RenderingComponent &c) { c.ClearDeformBoneMoves(); },
 				// (a blow on them: pushDeformBones(centre, direction, depth, radius, reach, buckle, crumple) - how many moved)
 				"pushDeformBones", [](LUA_RenderingComponent &c, const Vec3 &centre, const Vec3 &dir, const f32 depth, const f32 radius, const f32 reach, const f32 buckle, const f32 crumple) { return c.PushDeformBones(centre, dir, depth, radius, reach, buckle, crumple); },
+				// (as sheet metal: setDeformBoneStrength({ 0 .. 1, ... }) - how far each gives - and
+				// crushDeformBones(centre, direction, depth, radius, reach, fold, height, most))
+				"setDeformBoneStrength", [](LUA_RenderingComponent &c, sol::table values) {
+					std::vector<f32> g(values.size());
+					for (size_t i = 0; i < g.size(); i++) g[i] = values.get<f32>(i + 1);
+					c.SetDeformBoneStrength(g);
+				},
+				// (what does not crush: setDeformSolids({ x, y, z, halfX, halfY, halfZ, give, most, ... }) - eight a box -
+				// and where one has been pushed to, by its number from 1: deformSolidMove(i))
+				"setDeformSolids", [](LUA_RenderingComponent &c, sol::table v) {
+					std::vector<RenderingComponent::DeformSolid> s(v.size() / 8);
+					for (size_t i = 0; i < s.size(); i++)
+					{
+						const auto at = [&](const int k) { return v.get<f32>(i * 8 + k); };
+						s[i].centre = Vec3(at(1), at(2), at(3)); s[i].half = Vec3(at(4), at(5), at(6)); s[i].give = at(7); s[i].most = at(8);
+					}
+					c.SetDeformSolids(s);
+				},
+				"deformSolidMove", [](LUA_RenderingComponent &c, const uint32 i) { return i ? c.DeformSolidMove(i - 1) : Vec3(); },
+				"crushDeformBones", [](LUA_RenderingComponent &c, const Vec3 &centre, const Vec3 &dir, const f32 depth, const f32 radius, const f32 reach, const f32 fold, const f32 height, const f32 most) { return c.CrushDeformBones(centre, dir, depth, radius, reach, fold, height, most); },
 				// (where a point of its own space is now, its bones moved - a lamp's, a flame's on a bent body)
 				"deformPoint", [](LUA_RenderingComponent &c, const Vec3 &p) { return c.DeformPoint(p); },
 				// setShadowRenderable(mesh): what its shadow is cast from - a simpler copy, drawn into the
