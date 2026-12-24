@@ -56,6 +56,9 @@
 // (video: MPEG-1 decoded on the CPU into a texture - pl_mpeg, phoboslab, MIT; the one place it is compiled)
 #include <thread>
 #include <mutex>
+#include <condition_variable>
+#include <deque>
+#include <functional>
 #include <atomic>
 #include <deque>
 #include <Pyros3D/Rendering/Components/Particles/ParticleSystem.h>
@@ -162,6 +165,56 @@ namespace p3d {
 		}
 	}
 
+#ifndef __EMSCRIPTEN__
+	// store.writeSoon's files, written in turn on a thread of their own: a lap saved as the line was crossed held that
+	// frame 25-43 ms on a PC - the disk, and what scans it. What reads, lists or writes the store waits for them first;
+	// the last are written before the program ends.
+	struct StoreWriter
+	{
+		std::mutex m; std::condition_variable wake, idle;
+		std::deque<std::function<void()> > jobs; bool stop = false, busy = false;
+		std::thread worker;
+		void Add(std::function<void()> f)
+		{
+			std::lock_guard<std::mutex> l(m);
+			if (!worker.joinable()) worker = std::thread([this]() { Run(); });
+			jobs.push_back(std::move(f)); wake.notify_one();
+		}
+		void Drain() { std::unique_lock<std::mutex> l(m); idle.wait(l, [this]() { return jobs.empty() && !busy; }); }
+		void Run()
+		{
+			std::unique_lock<std::mutex> l(m);
+			for (;;)
+			{
+				wake.wait(l, [this]() { return stop || !jobs.empty(); });
+				if (jobs.empty()) return;
+				std::function<void()> f = std::move(jobs.front()); jobs.pop_front(); busy = true;
+				l.unlock(); f(); l.lock();
+				busy = false; if (jobs.empty()) idle.notify_all();
+			}
+		}
+		~StoreWriter() { { std::lock_guard<std::mutex> l(m); stop = true; } wake.notify_one(); if (worker.joinable()) worker.join(); }
+	};
+	static StoreWriter &Writer() { static StoreWriter w; return w; }
+	static bool StoreWriteFile(const std::filesystem::path &dir, const std::string &name, const std::string &text)
+	{
+		std::error_code ec;
+		std::filesystem::create_directories(dir, ec);
+		const std::filesystem::path target = dir / name, tmp = dir / (name + ".tmp"), bak = dir / (name + ".bak");
+		{
+			std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+			if (!out.is_open()) return false;
+			out << text;
+			out.flush();
+			if (!out.good()) { out.close(); std::filesystem::remove(tmp, ec); return false; }
+		}
+		if (std::filesystem::exists(target, ec)) { std::filesystem::remove(bak, ec); std::filesystem::rename(target, bak, ec); }
+		std::filesystem::rename(tmp, target, ec);
+		if (ec) { std::filesystem::remove(tmp, ec); return false; }
+		return true;
+	}
+#endif
+
 	void LuaCollectWithinBudget(sol::state* lua, const f64 budgetMs)
 	{
 		if (lua != NULL) LuaProfileTick(lua->lua_state());
@@ -245,6 +298,11 @@ namespace p3d {
 		if (grown > 1.5) budget *= (grown > 3.0 ? 4.0 : 2.0);
 		const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
 		uint32 steps = 0;
+		// (test: PYROS_LUA_GC_LOG - every 600 collecting frames, what a step takes at most: a step is not cut short, and
+		// a cycle's end is one step however much there is to it)
+		static const bool say = std::getenv("PYROS_LUA_GC_LOG") != NULL;
+		static f64 worst = 0.0, spent = 0.0; static uint32 looked = 0, cycles = 0;
+		std::chrono::steady_clock::time_point s0 = t0;
 		for (;;)
 		{
 #if LUA_VERSION_NUM >= 505
@@ -253,10 +311,21 @@ namespace p3d {
 			const int finished = lua_gc(L, LUA_GCSTEP, 0);
 #endif
 			steps++;
+			if (say)
+			{
+				const std::chrono::steady_clock::time_point s1 = std::chrono::steady_clock::now();
+				const f64 ms = std::chrono::duration<f64, std::milli>(s1 - s0).count(); s0 = s1;
+				worst = std::max(worst, ms); spent += ms; if (finished) cycles++;
+			}
 			if (finished) { known->second = (f64)lua_gc(L, LUA_GCCOUNT); midCycle[L] = false; break; }
 			if (std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t0).count() >= budget) break;
 		}
 		FrameProfiler::Instance().Counter("Lua.GcSteps", (f64)steps);
+		if (say && ++looked >= 600)
+		{
+			fprintf(stderr, "[gc] 600 collecting frames: %.3f ms each, worst step %.2f ms, %u cycles, heap %.0f MB\n", spent / looked, worst, cycles, nowKb / 1024.0);
+			worst = spent = 0.0; looked = cycles = 0;
+		}
 	}
 
 	// A film played into a texture: an MPEG-1 file (.mpg - ffmpeg -c:v mpeg1video), its pictures only - the sound is its
@@ -1393,6 +1462,7 @@ end
 				try { localStorage.setItem(UTF8ToString($0), UTF8ToString($1)); return 1; } catch (e) { return 0; }
 			}, (prefix + name).c_str(), text.c_str()) != 0;
 		});
+		store["writeSoon"] = store["write"];
 		store.set_function("exists", [prefix, safe](const std::string &name) {
 			if (!safe(name)) return false;
 			return EM_ASM_INT({ try { return localStorage.getItem(UTF8ToString($0)) === null ? 0 : 1; } catch (e) { return 0; } }, (prefix + name).c_str()) != 0;
@@ -1422,6 +1492,7 @@ end
 		return;
 #endif
 		store.set_function("read", [dir, safe](const std::string &name, sol::this_state ts) -> sol::object {
+			Writer().Drain();
 			sol::state_view L(ts);
 			if (!safe(name)) return sol::make_object(L, sol::lua_nil);
 			std::ifstream in((dir / name), std::ios::binary);
@@ -1486,26 +1557,23 @@ end
 		// it replaces is kept as ".bak", and read() falls back to it if the file is missing.
 		store.set_function("write", [dir, safe](const std::string &name, const std::string &text) {
 			if (!safe(name)) return false;
-			std::error_code ec;
-			std::filesystem::create_directories(dir, ec);
-			const std::filesystem::path target = dir / name, tmp = dir / (name + ".tmp"), bak = dir / (name + ".bak");
-			{
-				std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-				if (!out.is_open()) return false;
-				out << text;
-				out.flush();
-				if (!out.good()) { out.close(); std::filesystem::remove(tmp, ec); return false; }
-			}
-			if (std::filesystem::exists(target, ec)) { std::filesystem::remove(bak, ec); std::filesystem::rename(target, bak, ec); }
-			std::filesystem::rename(tmp, target, ec);
-			if (ec) { std::filesystem::remove(tmp, ec); return false; }
+			Writer().Drain();
+			return StoreWriteFile(dir, name, text);
+		});
+		// store.writeSoon(name, text): the same, on another thread - nothing waits for the disk (a game being played)
+		store.set_function("writeSoon", [dir, safe](const std::string &name, const std::string &text) {
+			if (!safe(name)) return false;
+			const std::filesystem::path d = dir;
+			Writer().Add([d, name, text]() { StoreWriteFile(d, name, text); });
 			return true;
 		});
 		store.set_function("exists", [dir, safe](const std::string &name) {
+			Writer().Drain();
 			std::error_code ec;
 			return safe(name) && std::filesystem::exists(dir / name, ec);
 		});
 		store.set_function("remove", [dir, safe](const std::string &name) {
+			Writer().Drain();
 			if (!safe(name)) return false;
 			std::error_code ec;
 			const bool had = std::filesystem::remove(dir / name, ec);
@@ -1514,6 +1582,7 @@ end
 		});
 		// Every name written, sorted (not the .tmp/.bak beside them).
 		store.set_function("list", [dir](sol::this_state ts) {
+			Writer().Drain();
 			sol::state_view L(ts);
 			sol::table t = L.create_table();
 			std::vector<std::string> names;

@@ -7,8 +7,21 @@
 
 #include <Pyros3D/Utils/Bindings/PyrosLuaBindings.h>
 #include <Pyros3D/Utils/Bindings/PyrosLuaHelpers.h>
+#include <type_traits>
 
 namespace p3d {
+
+	// Numbers and nothing else: such a value has nothing to clean up, but the binding gives every type a finalizer, and
+	// Lua keeps each object that has one in a list it walks whole at the end of every collection, in one step, then calls
+	// each dead one's. A game makes these by the thousand a frame: 8 to 17 ms in one frame, every cycle, growing with the
+	// heap. Without it they go as a string does.
+	template<class T> static void NoFinalizer(lua_State* L)
+	{
+		static_assert(std::is_trivially_destructible<T>::value, "it owns something: its finalizer is needed");
+		luaL_getmetatable(L, sol::usertype_traits<T>::metatable().c_str());
+		if (lua_istable(L, -1)) { lua_pushnil(L); lua_setfield(L, -2, "__gc"); }
+		lua_pop(L, 1);
+	}
 
 	void RegisterLuaMath(sol::state* lua)
 	{
@@ -193,6 +206,10 @@ namespace p3d {
 				"__eq", &Math::Matrix::operator==
 				);
 		}
+
+		lua_State* L = lua->lua_state();
+		NoFinalizer<Math::Vec2>(L); NoFinalizer<Math::Vec3>(L); NoFinalizer<Math::Vec4>(L);
+		NoFinalizer<Math::Quaternion>(L); NoFinalizer<Math::Matrix>(L);
 
 	}
 

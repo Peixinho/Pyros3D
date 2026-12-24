@@ -4646,7 +4646,10 @@ namespace p3d {
 				if (onGpu != gpuParticles.end()) pd.stream = onGpu->second.stream;
 				else { pd.stream = particleRing; pd.ringAt = slotStart + used; }
 				used += bytes;
-				const gfx::Texture tex = TextureFor(d.texture.get(), true, white);
+				// (its picture made on a thread, the puffs not drawn till then: a first puff of smoke held the frame 15 ms)
+				textureDeferred = false;
+				const gfx::Texture tex = TextureFor(d.texture.get(), true, white, true);
+				if (textureDeferred) continue;
 				gfx::BindGroup &g = particleGroups[tex.id];
 				if (!g && device->PipelineReady(particleAlphaPipeline))
 				{
