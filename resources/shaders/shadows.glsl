@@ -27,11 +27,12 @@ layout(set = 1, binding = 15) uniform texture2D uCloudShadow;
 layout(set = 1, binding = 8) uniform texture2D uShadowAtlas;
 layout(set = 1, binding = 9) uniform samplerShadow uShadowCompare;
 
+// (the first four round the disc's rim: where they agree - all of it lit, or none - the other twelve are not asked for)
 const vec2 kPoisson[16] = vec2[](
-	vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725), vec2(-0.09418410, -0.92938870), vec2(0.34495938, 0.29387760),
-	vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464), vec2(-0.38277543, 0.27676845), vec2(0.97484398, 0.75648379),
+	vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725), vec2(0.97484398, 0.75648379), vec2(-0.24188840, 0.99706507),
+	vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464), vec2(-0.38277543, 0.27676845), vec2(-0.09418410, -0.92938870),
 	vec2(0.44323325, -0.97511554), vec2(0.53742981, -0.47373420), vec2(-0.26496911, -0.41893023), vec2(0.79197514, 0.19090188),
-	vec2(-0.24188840, 0.99706507), vec2(-0.81409955, 0.91437590), vec2(0.19984126, 0.78641367), vec2(0.14383161, -0.14100790));
+	vec2(0.34495938, 0.29387760), vec2(-0.81409955, 0.91437590), vec2(0.19984126, 0.78641367), vec2(0.14383161, -0.14100790));
 
 float InterleavedGradientNoise(vec2 p)
 {
@@ -63,6 +64,7 @@ float CascadeShadow(int c, vec3 worldPos, vec3 n, float rotation)
 	{
 		vec2 at = clamp(quadrant + uv * size + (rot * kPoisson[i]) * kernel, lo, hi);
 		lit += textureLod(sampler2DShadow(uShadowAtlas, uShadowCompare), vec3(at, ndc.z), 0.0);     // (level 0: the atlas has one, and WGSL wants an explicit level off uniform flow)
+		if (i == 3 && (lit <= 0.0 || lit >= 4.0)) return lit * 0.25;
 	}
 	return lit / 16.0;
 }
@@ -130,6 +132,7 @@ float FocusShadow(vec3 worldPos, vec3 n, float rotation, out float weight)
 	{
 		vec2 at = clamp(corner + uv * size + (rot * kPoisson[i]) * kernel, lo, hi);
 		lit += textureLod(sampler2DShadow(uShadowAtlas, uShadowCompare), vec3(at, ndc.z), 0.0);
+		if (i == 3 && (lit <= 0.0 || lit >= 4.0)) return lit * 0.25;
 	}
 	return lit / 16.0;
 }
@@ -139,9 +142,14 @@ float SunShadow(vec3 worldPos, vec3 n, vec2 fragCoord)
 	if (uShadow.params.y < 0.5) return 1.0;
 	float depth = dot(worldPos - uFrame.cameraPosition.xyz, uShadow.cameraForward.xyz);
 	if (depth >= uShadow.params.z) return 1.0;
+	float rotation = InterleavedGradientNoise(fragCoord) * 6.2831853;
+	// (near what the player follows: the focus shadow's, sharp, in place of the cascades' - blended at its square's edge,
+	// and well inside it alone: a cockpit asked for both, thirty-two reads, and kept the one)
+	float weight;
+	float focusLit = FocusShadow(worldPos, n, rotation, weight);
+	if (weight >= 1.0) return focusLit;
 	int c = 0;
 	while (c < 3 && depth > uShadow.splits[c]) c++;
-	float rotation = InterleavedGradientNoise(fragCoord) * 6.2831853;
 	float lit = CascadeShadow(c, worldPos, n, rotation);
 	// (the last tenth of a cascade blends into the next one; the last cascade fades out at the shadow distance)
 	float start = c == 0 ? 0.0 : uShadow.splits[c - 1];
@@ -151,9 +159,6 @@ float SunShadow(vec3 worldPos, vec3 n, vec2 fragCoord)
 		float next = c < 3 ? CascadeShadow(c + 1, worldPos, n, rotation) : 1.0;
 		lit = mix(lit, next, (t - 0.9) / 0.1);
 	}
-	// (near what the player follows: the focus shadow's, sharp, in place of the cascades' - blended at its square's edge)
-	float weight;
-	float focusLit = FocusShadow(worldPos, n, rotation, weight);
 	return mix(lit, focusLit, weight);
 }
 
@@ -195,6 +200,7 @@ float LocalShadow(int tile, bool point, vec3 worldPos, vec3 ng, vec3 lightPos)
 	{
 		vec2 at = clamp(rect.xy + uv * size + (rot * kPoisson[i]) * kernel, lo, hi);
 		lit += textureLod(sampler2DShadow(uShadowAtlas, uShadowCompare), vec3(at, ndc.z), 0.0);
+		if (i == 3 && (lit <= 0.0 || lit >= 4.0)) return lit * 0.25;
 	}
 	return lit / 16.0;
 }

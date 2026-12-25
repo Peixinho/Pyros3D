@@ -2699,6 +2699,28 @@ namespace p3d {
 							radius = std::max(radius, (corner - center).magnitude());
 						}
 				radius = std::ceil(radius * 16.f) / 16.f;
+				// (a far cascade - the third and the fourth, by turns - as it was drawn last frame: at a hundred frames a second
+				// and more, what it holds has moved a few centimetres, over texels as big. A little wider than its slice, for
+				// how far the eye has gone and turned since. PYROS_CASCADES_EVERY=1: each every frame)
+				static const bool turnsOff = getenv("PYROS_CASCADES_EVERY") != nullptr || getenv("PYROS_SHADOW_KEEP_OFF") != nullptr;
+				static const bool turnsAlways = getenv("PYROS_CASCADES_TURNS") != nullptr;     // (at any frame rate: to look at)
+				CascadeDrawn &was = cascadeDrawn[c];
+				cascadeKept[c] = false;
+				if (c >= 2 && !turnsOff)
+				{
+					radius *= 1.02f;
+					if (((frameNumber + c) & 1) && was.frame + 1 == frameNumber && shadowAtlasDrawn && device->PipelineReady(shadowClearPipeline)
+						&& (postFrameSeconds < 0.0125f || turnsAlways) && was.reach == shadowDistance && (eye - was.eye).magnitude() < radius * 0.005f && forward.dotProduct(was.forward) > 0.99995f && l.dotProduct(was.light) > 0.999999f)
+					{
+						cascadeKept[c] = true;
+						memcpy(sd.cascades[c], cascadeMatrix[c].m, sizeof(sd.cascades[c]));
+						sd.splits[c] = split; sd.texelWorld[c] = was.texel;
+						cascadeNear[c] = prev; cascadeFar[c] = split;
+						prev = split;
+						continue;
+					}
+				}
+				was.reach = shadowDistance; was.eye = eye; was.forward = forward; was.light = l; was.frame = frameNumber;
 				// Its centre in the light's plane, snapped to whole texels
 				const f32 texel = 2.f * radius / kCascadeSize;
 				f32 cx = center.dotProduct(lx), cy = center.dotProduct(ly);
@@ -2720,7 +2742,7 @@ namespace p3d {
 				cascadeRadius[c] = radius;
 				memcpy(sd.cascades[c], cascadeMatrix[c].m, sizeof(sd.cascades[c]));
 				sd.splits[c] = split;
-				sd.texelWorld[c] = texel;
+				sd.texelWorld[c] = texel; was.texel = texel;
 				cascadeNear[c] = prev; cascadeFar[c] = split;
 				prev = split;
 			}
@@ -2799,6 +2821,7 @@ namespace p3d {
 				const bool local = c >= kCascades && !focus;
 				const uint32 t = c - kCascades;
 				if (local && (borrowing || !localTiles[t].used)) continue;
+				if (!local && !focus && keeping && cascadeKept[c]) continue;     // (as it was drawn last frame: PrepareSunShadow)
 				if (focus)
 				{
 					const uint32 x = kShadowAtlasW / 2, y = kShadowAtlasH - kFocusSize;
@@ -4481,39 +4504,53 @@ namespace p3d {
 		for (const DrawItem &it : items) if (it.cullArgs) { any = true; break; }
 		if (!any) return;
 		cl->SetPipeline(instanceCullPipeline);
-		for (const DrawItem &it : items)
+		// (all the arguments reset, one wait, all the sets tested, one wait: each its own two waits, the GPU ran one small
+		// dispatch at a time - some sixty sets a frame, a wide GPU idle between them: 0.4 ms of a 5 ms frame, 0.02 of it work)
+		std::vector<gfx::Barrier> between, after;
+		std::vector<const DrawItem*> sets; std::unordered_set<uint32> seen;
+		for (const DrawItem &it : items) if (it.cullArgs && seen.insert(it.cullArgs.id).second) sets.push_back(&it);     // (the same set twice: tested once)
+		for (int stage = 0; stage < 2; stage++)
 		{
-			if (!it.cullArgs) continue;
-			const InstanceCull &ic = instanceCulls[it.cullKey];
-			cl->SetBindGroup(ic.group[slot], nullptr, 0);
-			f32 dd[56] = {};
-			memcpy(dd, it.model.m, 64);
-			for (int k = 0; k < 6; k++) { dd[16 + k * 4] = cullPlanes[k].x; dd[17 + k * 4] = cullPlanes[k].y; dd[18 + k * 4] = cullPlanes[k].z; dd[19 + k * 4] = cullPlanes[k].w; }
-			dd[40] = it.gpu->center.x; dd[41] = it.gpu->center.y; dd[42] = it.gpu->center.z; dd[43] = it.gpu->radius;
-			// (an impostor's quad is a unit square: its sphere is the baked thing's - its radius about its centre's height)
-			if (it.impostor && it.material) { const Vec4 &imp = it.impostorData; dd[40] = 0.f; dd[41] = imp.z; dd[42] = 0.f; dd[43] = imp.y; }
-			dd[44] = cullEye.x; dd[45] = cullEye.y; dd[46] = cullEye.z; dd[47] = it.cullFade;
-			dd[48] = (f32)it.instanceCount; dd[49] = 1.f; dd[50] = (f32)(it.sided ? it.gpu->sidedCount : it.gpu->indexCount);
-			dd[51] = 2.f * smallestDrawn;     // (thousands of them - blades, leaves: gone at twice the size an object of its own is)
-			dd[52] = it.instanceLod.x; dd[53] = it.instanceLod.y; dd[54] = it.instanceLod.z; dd[55] = it.instanceLod.w;     // (its level's distances)
-			// (its arguments reset - the index count, nothing counted - then every instance tested)
-			cl->DrawData(dd, sizeof(dd));
-			cl->Dispatch(1, 1, 1);
-			gfx::Barrier reset; reset.buffer = it.cullArgs; reset.from = gfx::Access::ShaderWrite; reset.to = gfx::Access::ShaderWrite;
-			cl->Barriers(&reset, 1);
-			dd[49] = 0.f;
-			if (byDepth)
+			for (const DrawItem* sp : sets)
 			{
-				uint32 grown; memcpy(&grown, &it.shape[0], 4);
-				dd[49] = -std::max(1.f, std::max(HalfToFloat((uint16)(grown & 0xFFFF)), HalfToFloat((uint16)(grown >> 16))));
-				dd[55] += 2.f;
+				const DrawItem &it = *sp;
+				const InstanceCull &ic = instanceCulls[it.cullKey];
+				cl->SetBindGroup(ic.group[slot], nullptr, 0);
+				f32 dd[56] = {};
+				memcpy(dd, it.model.m, 64);
+				for (int k = 0; k < 6; k++) { dd[16 + k * 4] = cullPlanes[k].x; dd[17 + k * 4] = cullPlanes[k].y; dd[18 + k * 4] = cullPlanes[k].z; dd[19 + k * 4] = cullPlanes[k].w; }
+				dd[40] = it.gpu->center.x; dd[41] = it.gpu->center.y; dd[42] = it.gpu->center.z; dd[43] = it.gpu->radius;
+				// (an impostor's quad is a unit square: its sphere is the baked thing's - its radius about its centre's height)
+				if (it.impostor && it.material) { const Vec4 &imp = it.impostorData; dd[40] = 0.f; dd[41] = imp.z; dd[42] = 0.f; dd[43] = imp.y; }
+				dd[44] = cullEye.x; dd[45] = cullEye.y; dd[46] = cullEye.z; dd[47] = it.cullFade;
+				dd[48] = (f32)it.instanceCount; dd[49] = 1.f; dd[50] = (f32)(it.sided ? it.gpu->sidedCount : it.gpu->indexCount);
+				dd[51] = 2.f * smallestDrawn;     // (thousands of them - blades, leaves: gone at twice the size an object of its own is)
+				dd[52] = it.instanceLod.x; dd[53] = it.instanceLod.y; dd[54] = it.instanceLod.z; dd[55] = it.instanceLod.w;     // (its level's distances)
+				if (stage == 0)
+				{
+					// (its arguments reset - the index count, nothing counted)
+					cl->DrawData(dd, sizeof(dd));
+					cl->Dispatch(1, 1, 1);
+					gfx::Barrier reset; reset.buffer = it.cullArgs; reset.from = gfx::Access::ShaderWrite; reset.to = gfx::Access::ShaderWrite;
+					between.push_back(reset);
+					continue;
+				}
+				dd[49] = 0.f;
+				if (byDepth)
+				{
+					uint32 grown; memcpy(&grown, &it.shape[0], 4);
+					dd[49] = -std::max(1.f, std::max(HalfToFloat((uint16)(grown & 0xFFFF)), HalfToFloat((uint16)(grown >> 16))));
+					dd[55] += 2.f;
+				}
+				cl->DrawData(dd, sizeof(dd));
+				cl->Dispatch((it.instanceCount + 63) / 64, 1, 1);
+				gfx::Barrier v, a;
+				v.buffer = it.cullVisible; v.from = gfx::Access::ShaderWrite; v.to = gfx::Access::VertexIndex;
+				a.buffer = it.cullArgs; a.from = gfx::Access::ShaderWrite; a.to = gfx::Access::Indirect;
+				after.push_back(v); after.push_back(a);
 			}
-			cl->DrawData(dd, sizeof(dd));
-			cl->Dispatch((it.instanceCount + 63) / 64, 1, 1);
-			gfx::Barrier after[2];
-			after[0].buffer = it.cullVisible; after[0].from = gfx::Access::ShaderWrite; after[0].to = gfx::Access::VertexIndex;
-			after[1].buffer = it.cullArgs; after[1].from = gfx::Access::ShaderWrite; after[1].to = gfx::Access::Indirect;
-			cl->Barriers(after, 2);
+			std::vector<gfx::Barrier> &b = stage == 0 ? between : after;
+			if (!b.empty()) cl->Barriers(b.data(), (uint32_t)b.size());
 		}
 	}
 
@@ -5620,7 +5657,10 @@ namespace p3d {
 				// materials only: the rest switch as before)
 				// (an instanced set dissolving plants - thinned, or past their fade: drawn as the alpha-cut are, so the cut and
 				// the prepass discard the same pixels)
-				if (it.fades && md.gm && !md.transparent && !md.impostor)
+				// (and what is round the eye - a cockpit, a gun: its panels lie one behind another, two and three deep over half
+				// the picture. Its depth alone first, each pixel of it is lit once)
+				it.roundEye = it.radius < 6.f && it.distance - it.radius < 1.5f && md.gm && !md.transparent && !md.impostor && !instancedComponent && !it.skinned && !md.movesItself && !secondaryView;
+				if ((it.fades || it.roundEye) && md.gm && !md.transparent && !md.impostor)
 				{
 					if (!it.baseMap) it.baseMap = white;
 					// (its pipelines made again where they were made before it first faded - without the cut ones)
@@ -5760,7 +5800,10 @@ namespace p3d {
 				if (b == textures.end() || !b->second.texture) continue;
 			}
 			it.pipeline = md.pipeline; it.pipelineInstanced = md.pipelineInstanced; it.group = md.group;
-			if (md.cut)
+			// (nothing to cut, not dissolving now, and not round the eye - its two draws made for a crossfade that is over: its
+			// one. Left on the two, every mesh that had faded once between its levels was drawn twice from then on)
+			if (md.cut && !md.alphaCut && !it.fades && it.lodFade == 0.f && !it.roundEye) { it.pipeline = md.plain; it.pipelineInstanced = md.plainInstanced; }
+			else if (md.cut)
 			{
 				// (its two draws once all of theirs are ready - until then the one, with the cut in it)
 				if (device->PipelineReady(md.cut) && device->PipelineReady(md.pipeline)) { it.cutPipeline = md.cut; it.cutPipelineInstanced = md.cutInstanced; }
@@ -7474,14 +7517,19 @@ namespace p3d {
 						else for (uint32 k = 0; k < r.second; k++) drawOne(items[order[r.first + k]], 1, 0);     // (no room in the ring: one by one)
 					}
 					};
+					cl->BeginMarker("cut");
 					// Opaque - the alpha-cut's cuts first, so their light comes at the depth they leave - then the sky behind it,
 					// then what is seen through: transparent surfaces (in their order: not batched), particles
 					{
 						std::vector<uint32> cuts;
-						for (uint32 i : opaqueOrder) if (items[i].cutPipeline) cuts.push_back(i);
+						// (what is round the eye ahead of them all - a cockpit, a gun: half the picture, no leaf cut behind it)
+						for (uint32 i : opaqueOrder) if (items[i].cutPipeline && items[i].roundEye) cuts.push_back(i);
+						for (uint32 i : opaqueOrder) if (items[i].cutPipeline && !items[i].roundEye) cuts.push_back(i);
 						if (!cuts.empty()) drawList(cuts, true, true);
 					}
+					cl->EndMarker(); cl->BeginMarker("lit");
 					drawList(opaqueOrder, true);
+					cl->EndMarker(); cl->BeginMarker("sky");
 				// The sky, behind everything drawn
 					// (a skybox in its place, where the scene has one)
 				if (drawSkybox)
@@ -7511,7 +7559,9 @@ namespace p3d {
 						cl->Draw(3, 1, 0, 0);
 					}
 					bound = gfx::Pipeline(); boundGroup = gfx::BindGroup();     // (the sky changed both)
+					cl->EndMarker(); cl->BeginMarker("see-through");
 					drawList(transparentOrder, false);
+					cl->EndMarker();
 					if (!worldTextOrder.empty() && device->PipelineReady(worldTextPipeline))
 					{
 						cl->SetPipeline(worldTextPipeline);

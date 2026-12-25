@@ -1221,10 +1221,13 @@ void main()
 
 	// (the shadow by the geometric normal: a normal map's bumps would only move the offset about)
 	// (ray-traced: the share of the sun the rays found, beside the AO - uAO's green; else the cascades)
-	float sunShadow = uFrame.frame.w == 4.0 ? 1.0 : uFrame.weather.y > 0.5
+	// (turned from the sun: none of it on the surface whatever stands between - not asked. A lacquer, on its own normal,
+	// and what glows under its skin still do)
+	bool sunlit = dot(n, uFrame.sunDirection.xyz) > 0.0 || mod(uDraw.surface.w, 512.0) >= 2.0 || uDraw.subsurface.w > 0.0;
+	float sunShadow = uFrame.frame.w == 4.0 ? 1.0 : !sunlit ? 0.0 : uFrame.weather.y > 0.5
 		? textureLod(sampler2D(uAO, uMaterialSampler), gl_FragCoord.xy * uFrame.viewport.zw, 0.0).g
 		: SunShadow(vWorldPosition, ng, gl_FragCoord.xy);
-	sunShadow *= CloudShadow(vWorldPosition);
+	if (sunlit) sunShadow *= CloudShadow(vWorldPosition);
 	// A crown past the reach of the sun's shadows (a thin, lit-through material - SetLightThrough: leaves): within it
 	// half its leaves stand in the others' shade; beyond it every one was in full sun, and lit through from behind as
 	// well - a far wood pale and yellow under a low sun, that turned green and deep as the car came within the shadows'

@@ -477,6 +477,7 @@ namespace p3d {
 			// (one level of an instanced set drawn level by level per instance - the GPU culling picks each instance's level
 			// by its own distance: x, y the distances this level covers, z the crossfade band's share, w 1 on)
 			Vec4 instanceLod; uint64 cullKey = 0;
+			bool roundEye = false;                               // (small and about the eye - a cockpit's, a gun's: its depth drawn ahead of its light)
 			bool impostor = false;                               // (an octahedral impostor: not in the depth prepass, casts no shadow)
 			gfx::Buffer cullVisible, cullArgs; f32 cullFade = 0.f;     // (a big instanced set culled on the GPU: its visible instances, its indirect draw)
 			// What the passes take of its material and mesh, read once while the frame is prepared - the recording reads
@@ -780,6 +781,10 @@ namespace p3d {
 		void RecordClouds(gfx::CommandList* cl, const uint32 frameOffset, const uint32 slot, const uint32 cur);
 		// Ambient occlusion: a 1x depth prepass, GTAO at half resolution, blurred both ways (aoA is the result)
 		gfx::Pipeline depthPipeline, depthInstPipeline, gtaoPipeline, aoBlurPipeline;
+		// (the far cascades drawn in turns, one a frame, at a high frame rate: which stay as they are this frame, and what
+		// each was last drawn from)
+		bool cascadeKept[4] = { false, false, false, false };
+		struct CascadeDrawn { f32 texel = 0.f, reach = 0.f; Vec3 eye, forward, light; uint64 frame = 0; } cascadeDrawn[4];
 		gfx::Shader depthAlphaVS, depthInstAlphaVS, depthAlphaFS, alphaCutFS, surfaceNoCutFS, surfaceGrassFS; gfx::Pipeline depthAlphaPipeline, depthInstAlphaPipeline;
 		std::map<uint32_t, gfx::BindGroup> depthAlphaGroups;     // (an alpha-cut surface's prepass group, by its base colour map)
 		gfx::BindGroup depthGroup, gtaoGroup, aoBlurGroupH, aoBlurGroupV;

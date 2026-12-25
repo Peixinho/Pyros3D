@@ -199,7 +199,8 @@ namespace p3d { namespace gfx {
 			bool skipping = true, skipDraw = false;
 			uint32_t lDraws = 0, lSkipped = 0, lPipelines = 0, lBindGroups = 0, lDispatches = 0;
 			uint64_t slotNext = 0, slotEnd = 0;
-			int timedSlot = -1;
+			int timedSlot = -1; bool counting = false; int countedPart = 0;
+			std::string markedPass;     // (the pass whose parts are being timed: BeginMarker)
 			std::string group;     // (whose passes: NewCommandList's name, before each one's in the timings)
 			std::vector<uint32_t> attachments;      // textures this pass renders into (kept: their layout after)
 			// What is bound in this list now: the same again is not sent to the driver. Most of a frame's binds were of what
@@ -367,6 +368,7 @@ namespace p3d { namespace gfx {
 			void PacePresent();
 			void SetFramePacing(const bool on) override { pacing = on; }
 			std::atomic<bool> pacing{ false };
+			double paceGpuMs = 0.0, paceLeadMs = 0.0, waitedAtShown = 0.0;     // (the GPU's frame, and the processor's from a frame shown to the next handed over: PacePresent)
 			std::chrono::steady_clock::time_point lastReady, lastShown; double paceMs = 0.0, lastGap = 0.0;
 			void ResizeSurface(uint32_t w, uint32_t h) override { if (w == width && h == height) return; width = w; height = h; vkDeviceWaitIdle(device); CreateSwapchain(); }
 			void SetVSync(bool on) override { if (on == vsync) return; vsync = on; vkDeviceWaitIdle(device); CreateSwapchain(); }
@@ -401,6 +403,8 @@ namespace p3d { namespace gfx {
 			void ReapShots(const bool wait);
 			void Job(std::function<void()> f) { { std::lock_guard<std::mutex> l(jobMutex); jobs.push_back(std::move(f)); } jobCv.notify_one(); }
 			int TimedPass(const char* name);
+			VkQueryPool overdraw = VK_NULL_HANDLE; bool preciseQueries = false;     // (PYROS_OVERDRAW)
+			bool drawsInOrder = true;     // (its passes' parts can be timed: BeginMarker)
 		};
 
 		// ---------------------------------------------------------------- layouts
@@ -498,7 +502,29 @@ namespace p3d { namespace gfx {
 					dev->Transition(cmd, *t, to);
 				}
 		}
-		void VulkanCommandList::BeginMarker(const char* name) { if (dev->nvCheckpoints) vkCmdSetCheckpointNV(cmd, dev->CheckpointName(name)); }
+		void VulkanCommandList::BeginMarker(const char* name)
+		{
+			// (a pass's parts timed apart too, from one marker to the next - "Scene(lit)" -, where the GPU draws in order: not
+			// Apple's, which sorts a whole pass's triangles before it lights any)
+			if (inPass && timedSlot >= 0 && name && dev->drawsInOrder)
+			{
+				VulkanDevice::Frame &f = dev->frames[dev->frame];
+				if (markedPass.empty()) markedPass = f.names[timedSlot];
+				const int next = dev->TimedPass((markedPass + "(" + name + ")").c_str());
+				if (next >= 0)
+				{
+					vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, f.queries, timedSlot * 2 + 1);
+					vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, f.queries, next * 2);
+					timedSlot = next;
+				}
+			}
+			// (PYROS_OVERDRAW: a pass's parts counted apart, from one marker to the next)
+			if (counting && inPass && countedPart < 7)
+			{
+				vkCmdEndQuery(cmd, dev->overdraw, dev->frame * 8 + countedPart); countedPart++;
+				vkCmdBeginQuery(cmd, dev->overdraw, dev->frame * 8 + countedPart, dev->preciseQueries ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+			}
+			 if (dev->nvCheckpoints) vkCmdSetCheckpointNV(cmd, dev->CheckpointName(name)); }
 		void VulkanCommandList::BeginPass(const PassDesc &p)
 		{
 			EndPass();
@@ -546,7 +572,27 @@ namespace p3d { namespace gfx {
 			ri.renderArea = { { 0, 0 }, { w, h } }; ri.layerCount = 1;
 			ri.colorAttachmentCount = p.colorCount; ri.pColorAttachments = colors;
 			ri.pDepthAttachment = d ? &depth : nullptr;
+			// (PYROS_OVERDRAW=<pass>: how many pixels pass that pass's depth test - lit - against how many it has, every 100 frames)
+			static const char* counted = getenv("PYROS_OVERDRAW");
+			if (counted && group.empty() && p.debugName && strcmp(counted, p.debugName) == 0)
+			{
+				if (!dev->overdraw) { VkQueryPoolCreateInfo q = {}; q.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO; q.queryType = VK_QUERY_TYPE_OCCLUSION; q.queryCount = kFrames * 8; vkCreateQueryPool(dev->device, &q, nullptr, &dev->overdraw); }
+				else
+				{
+					uint64_t passed[16] = {};
+					if (dev->frameNumber % 100 == 0 && vkGetQueryPoolResults(dev->device, dev->overdraw, dev->frame * 8, 8, sizeof(passed), passed, 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT) >= VK_SUCCESS)
+					{
+						fprintf(stderr, "[overdraw] %s:", counted);
+						for (int part = 0; part < 8; part++) if (passed[part * 2 + 1]) fprintf(stderr, " %.2f", (double)passed[part * 2] / ((double)w * h));
+						fprintf(stderr, " times over (its parts, as its markers have them)\n");
+					}
+				}
+				vkCmdResetQueryPool(cmd, dev->overdraw, dev->frame * 8, 8);
+				countedPart = 0;
+				counting = true;
+			}
 			vkCmdBeginRendering(cmd, &ri);
+			if (counting) vkCmdBeginQuery(cmd, dev->overdraw, dev->frame * 8, dev->preciseQueries ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
 			inPass = true; skipping = true; current = nullptr;
 			SetViewport(0.f, 0.f, (float)w, (float)h, 0.f, 1.f);
 			SetScissor(0, 0, w, h);
@@ -555,9 +601,10 @@ namespace p3d { namespace gfx {
 		{
 			if (inPass)
 			{
+				if (counting) { vkCmdEndQuery(cmd, dev->overdraw, dev->frame * 8 + countedPart); counting = false; }
 				vkCmdEndRendering(cmd);
 				if (timedSlot >= 0) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, dev->frames[dev->frame].queries, timedSlot * 2 + 1);
-				timedSlot = -1; inPass = false;
+				timedSlot = -1; markedPass.clear(); inPass = false;
 			}
 			inCompute = false;
 		}
@@ -791,6 +838,7 @@ namespace p3d { namespace gfx {
 			timestampPeriod = pp.limits.timestampPeriod;
 			caps.name = std::string(pp.deviceName) + " (Vulkan " + std::to_string(VK_API_VERSION_MAJOR(pp.apiVersion)) + "." + std::to_string(VK_API_VERSION_MINOR(pp.apiVersion)) + ")";
 			caps.timestamps = pp.limits.timestampComputeAndGraphics;
+			drawsInOrder = pp.vendorID != 0x106B;
 			caps.multiDrawIndirect = true; caps.indirectCount = VK_API_VERSION_MINOR(pp.apiVersion) >= 2;
 
 			uint32_t en = 0; vkEnumerateDeviceExtensionProperties(phys, nullptr, &en, nullptr);
@@ -823,6 +871,7 @@ namespace p3d { namespace gfx {
 			}
 			VkPhysicalDeviceFeatures2 f2 = {}; f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2; f2.pNext = &f12;
 			f2.features.samplerAnisotropy = have.features.samplerAnisotropy; f2.features.multiDrawIndirect = have.features.multiDrawIndirect;
+			f2.features.occlusionQueryPrecise = have.features.occlusionQueryPrecise; preciseQueries = have.features.occlusionQueryPrecise;
 			f2.features.textureCompressionBC = have.features.textureCompressionBC; caps.bc = have.features.textureCompressionBC;
 			// (a read past a buffer's end gives zeros, not a page fault: MoltenVK forgives one, NVIDIA loses the device over it -
 			// PYROS_VK_ROBUST=0 to go without)
@@ -999,6 +1048,7 @@ namespace p3d { namespace gfx {
 		{
 			if (cacheSaver.joinable()) cacheSaver.join();
 			if (device) vkDeviceWaitIdle(device);
+			if (overdraw) vkDestroyQueryPool(device, overdraw, nullptr);
 			if (device) ReapShots(true);
 			for (Frame &f : frames) { for (std::function<void()> &r : f.retire) r(); f.retire.clear(); }     // (all done now)
 			if (caps.rayQuery && device)
@@ -2022,8 +2072,24 @@ namespace p3d { namespace gfx {
 				const Clock::time_point turn = lastShown + std::chrono::microseconds((long long)(paceMs * 0.975 * 1000.0));
 				// (never held long: half a frame, 6 ms)
 				const Clock::time_point most = ready + std::chrono::microseconds((long long)(std::min(paceMs * 0.5, 6.0) * 1000.0));
-				const Clock::time_point until = std::min(turn, most);
-				while (Clock::now() < until) std::this_thread::yield();
+				Clock::time_point until = std::min(turn, most);
+				// (and never so long that the GPU runs dry: it draws this frame once it is done with the one before, and the
+				// next takes the processor this long from here to hand over. Held for its turn, a frame that left the GPU
+				// waiting set the pace of those after it: up to a tenth of the frame rate, gone in waiting)
+				const VkFence before = frames[(frame + 1) % kFrames].fence;
+				double gpuMs = 0.0; { std::lock_guard<std::mutex> l(statsMutex); gpuMs = gpuStats.gpuSpanMs; }
+				paceGpuMs = gpuMs <= 0.0 ? 0.0 : paceGpuMs <= 0.0 ? gpuMs : paceGpuMs + (gpuMs - paceGpuMs) * 0.1;
+				bool drawing = false;
+				while (Clock::now() < until)
+				{
+					if (!drawing && paceGpuMs > 0.0 && vkGetFenceStatus(device, before) == VK_SUCCESS)
+					{
+						drawing = true;
+						until = std::min(until, Clock::now() + std::chrono::microseconds((long long)(std::max(0.0, paceGpuMs - paceLeadMs * 1.15 - 0.15) * 1000.0)));
+						continue;
+					}
+					std::this_thread::yield();
+				}
 			}
 			const Clock::time_point shown = Clock::now();
 			const double d = std::chrono::duration<double, std::milli>(shown - lastShown).count();
@@ -2033,6 +2099,7 @@ namespace p3d { namespace gfx {
 				if (lastGap > 0.0) { stats.shownFrames++; stats.shownUneven += std::fabs(d - lastGap); if (std::fabs(d - lastGap) > 0.35 * paceMs) stats.shownJerks++; }
 			}
 			lastGap = d; lastShown = shown;
+			{ std::lock_guard<std::mutex> l(statsMutex); waitedAtShown = stats.waitedGpuMs + stats.waitedImageMs; }
 		}
 
 		void VulkanDevice::Present()
@@ -2040,6 +2107,13 @@ namespace p3d { namespace gfx {
 			FrameProfiler::Instance().Counter("GPU.uploads", (double)stagedUploads); stagedUploads = 0;
 			FrameProfiler::Instance().Counter("GPU.MemTakenMb", (double)g_memoryTaken.exchange(0) / 1048576.0);
 			FrameProfiler::Instance().Counter("GPU.MemTakenMs", (double)g_memoryMicros.exchange(0) / 1000.0);
+			// (how long the processor took from the last frame shown to this one's lists handed over, its waits left out: PacePresent)
+			{
+				const double since = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lastShown).count();
+				std::lock_guard<std::mutex> l(statsMutex);
+				const double lead = std::max(0.0, since - (stats.waitedGpuMs + stats.waitedImageMs - waitedAtShown));
+				if (lead < 60.0) paceLeadMs = paceLeadMs <= 0.0 ? lead : paceLeadMs + (lead - paceLeadMs) * (lead > paceLeadMs ? 0.25 : 0.05);
+			}
 			Flush();     // (the frame's lists, at once)
 			ReapShots(false);
 			frameOpen = false;
