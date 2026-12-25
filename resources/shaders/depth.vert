@@ -28,16 +28,25 @@ layout(location = 2) out vec2 vTexcoord;
 layout(location = 3) out float vFade;     // (an instance dissolving - depthalpha.frag)
 layout(location = 4) out float vLodCode;
 #endif
+invariant gl_Position;
 void main()
 {
 	// (posed with this frame's bones at both ends: the move is the object's and the camera's, not the limbs')
 	// (and swayed by the wind now and as it was a frame ago: the leaf's own motion, which the temporal resolve follows)
+	// (where it is now by the very sums the surface's own stage does - surface.vert - in the same order, and both invariant:
+	// the light starts from this depth, scenedepth.frag)
 	mat4 instance = ShapedInstance(InstanceMatrix(), uDraw.shape, uDraw.model, uFrame.cameraPosition.xyz);
-	vec3 origin = (uDraw.model * instance)[3].xyz;
+	mat4 placed = uDraw.model * instance;
+	vec3 origin = placed[3].xyz;
 	vec3 posed = (SkinMatrix(uDraw.skin.x) * vec4(aPosition, 1.0)).xyz;
-	vec4 local = instance * vec4(WindSway(posed, origin, uDraw.wind, uDraw.skin.y), 1.0);
 	vec4 localBefore = instance * vec4(WindSway(posed, origin, uDraw.wind, uDraw.skin.z), 1.0);
-	vec4 world = uDraw.model * local;
+#if defined(INSTANCED)
+	vec4 world = placed * vec4(WindSway(aPosition, origin, uDraw.wind, uDraw.skin.y), 1.0);
+#elif defined(SKINNED)
+	vec4 world = uDraw.model * (SkinMatrix(uDraw.skin.x) * vec4(aPosition, 1.0));
+#else
+	vec4 world = uDraw.model * vec4(WindSway(aPosition, uDraw.model[3].xyz, uDraw.wind, uDraw.skin.y), 1.0);
+#endif
 	gl_Position = uFrame.viewProjection * world;
 	vCurrent = uTaa.viewProjection * world;
 	vPrevious = uTaa.previousViewProjection * (uDraw.previousModel * localBefore);
