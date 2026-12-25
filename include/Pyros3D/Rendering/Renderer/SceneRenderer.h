@@ -509,7 +509,13 @@ namespace p3d {
 			// device reuses freed ids - so the id alone cannot tell a binding of the old one from the new)
 			uint64 serial = 0;
 			Vec3 center; f32 radius = 0.f;
+			// (a set whose instances move - pieces flying, a crowd: the buffers it was drawn from before, each written again
+			// once no frame in flight can be reading it - not one made and one freed every frame, which now and then stood
+			// the frame still for the driver's memory)
+			struct Spare { gfx::Buffer buffer; uint64 left; };
+			std::vector<Spare> spares; uint32 remade = 0;
 		};
+		void DropInstances();
 		InstancesGpu* InstancesFor(RenderingInstancedComponent* component, MeshGpu* mesh);
 		std::map<RenderingInstancedComponent*, InstancesGpu> instanceBuffers;
 		void DrawItemGeometry(gfx::CommandList* cl, const DrawItem &it, const bool culled = false);

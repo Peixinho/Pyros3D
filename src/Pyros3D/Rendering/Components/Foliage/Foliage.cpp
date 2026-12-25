@@ -431,13 +431,17 @@ namespace p3d {
 			const Vec3 base = owner->GetWorldPosition();
 			for (Layer &layer : fc->layers)
 			{
-				const f32 bs = layer.spec.blockSize, margin = bs * 0.25f;
-				for (size_t k = 0; k < layer.blocks.size(); k++)
+				// (a block's place is its centre, its plants half a block to every side. Taken for its corner, nearly half
+				// the plants of a field were never found: a tyre went over them and they stood)
+				const f32 reach = layer.spec.blockSize * 0.5f;
+				const size_t blocks = std::min(layer.blocks.size(), layer.centres.size());
+				for (size_t k = 0; k < blocks; k++)
 				{
+					const Vec3 &c = layer.centres[k];
+					if (maxX < base.x + c.x - reach || minX > base.x + c.x + reach || maxZ < base.z + c.z - reach || minZ > base.z + c.z + reach) continue;
 					RenderingInstancedComponent* rc = layer.blocks[k].get();
-					if (!rc || rc->transform.empty() || k >= layer.centres.size()) continue;
-					const Vec3 o = base + layer.centres[k];
-					if (maxX < o.x - margin || minX > o.x + bs + margin || maxZ < o.z - margin || minZ > o.z + bs + margin) continue;
+					if (!rc || rc->transform.empty()) continue;
+					const Vec3 o = base + c;
 					if (layer.pressed.size() != layer.blocks.size()) layer.pressed.resize(layer.blocks.size());
 					Layer::Pressed &pr = layer.pressed[k];
 					if (pr.block != rc) { pr.block = rc; pr.ups.clear(); }

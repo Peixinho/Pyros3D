@@ -1140,7 +1140,7 @@ namespace p3d {
 		for (std::map<std::array<uint32_t, 5>, gfx::BindGroup>::iterator i = surfaceGroups.begin(); i != surfaceGroups.end(); ++i) device->Destroy(i->second);
 		for (std::map<std::pair<Texture*, bool>, TextureGpu>::iterator i = textures.begin(); i != textures.end(); ++i) { if (i->second.texture) device->Destroy(i->second.texture); if (i->second.placeholder) device->Destroy(i->second.placeholder); }
 		device->Destroy(white); device->Destroy(flatNormal);
-		for (std::map<RenderingInstancedComponent*, InstancesGpu>::iterator i = instanceBuffers.begin(); i != instanceBuffers.end(); ++i) if (i->second.buffer) device->Destroy(i->second.buffer);
+		DropInstances();
 		device->Destroy(lightData);
 		device->Destroy(cascadeData); device->Destroy(shadowData); device->Destroy(shadowAtlas);
 		if (shadowGroup) device->Destroy(shadowGroup);
@@ -3061,6 +3061,16 @@ namespace p3d {
 		graph.Use(cl, { { shadowAtlas, gfx::Access::ShaderRead } });
 	}
 
+	void SceneRenderer::DropInstances()
+	{
+		for (std::map<RenderingInstancedComponent*, InstancesGpu>::iterator i = instanceBuffers.begin(); i != instanceBuffers.end(); ++i)
+		{
+			if (i->second.buffer) device->Destroy(i->second.buffer);
+			for (const InstancesGpu::Spare &s : i->second.spares) device->Destroy(s.buffer);
+		}
+		instanceBuffers.clear();
+	}
+
 	SceneRenderer::InstancesGpu* SceneRenderer::InstancesFor(RenderingInstancedComponent* rc, MeshGpu* mesh)
 	{
 		InstancesGpu &g = instanceBuffers[rc];
@@ -3085,9 +3095,29 @@ namespace p3d {
 		// (the sphere round every instance: their positions' box, grown by the mesh's own sphere at the largest scale)
 		g.center = (lo + hi) * 0.5f;
 		g.radius = (hi - g.center).magnitude() + (mesh->center.magnitude() + mesh->radius) * scale;
-		if (g.buffer) device->Destroy(g.buffer);
 		gfx::BufferDesc b; b.size = data.size() * sizeof(Instance); b.usage = gfx::BufVertex | gfx::BufStorage; b.debugName = "Renderer.Instances";     // (storage too: read by the GPU culling, instance_cull.comp)
-		g.buffer = device->CreateBuffer(b, data.data());
+		// (as many as before, and not for the first few times: a set that keeps changing. Its buffers by turns, written
+		// straight; one that was only touched - grass a car went over - made again where the GPU reads it fastest)
+		const bool keepsChanging = g.buffer && g.count == data.size() && ++g.remade > 8;
+		if (g.count != data.size()) { for (const InstancesGpu::Spare &s : g.spares) device->Destroy(s.buffer); g.spares.clear(); g.remade = 0; }
+		if (keepsChanging)
+		{
+			g.spares.push_back({ g.buffer, frameNumber });
+			g.buffer = gfx::Buffer();
+			// (the ninth's own, from before, is not one of them: it goes)
+			if (g.remade == 9) { device->Destroy(g.spares.back().buffer); g.spares.pop_back(); }
+			if (!g.spares.empty() && g.spares.front().left + kFramesInFlight < frameNumber)
+			{
+				g.buffer = g.spares.front().buffer; g.spares.erase(g.spares.begin());
+				device->Upload(g.buffer, 0, data.data(), b.size);
+			}
+			else { b.memory = gfx::Memory::Upload; g.buffer = device->CreateBuffer(b, data.data()); }
+		}
+		else
+		{
+			if (g.buffer) device->Destroy(g.buffer);
+			g.buffer = device->CreateBuffer(b, data.data());
+		}
 		g.revision = rc->instanceRevision; g.count = (uint32)data.size();
 		g.serial = ++instanceSerials;
 		return &g;
@@ -3103,8 +3133,7 @@ namespace p3d {
 		meshes.clear(); bufferUsers.clear();
 		for (std::map<std::pair<Texture*, bool>, TextureGpu>::iterator i = textures.begin(); i != textures.end(); ++i) { if (i->second.texture) device->Destroy(i->second.texture); if (i->second.placeholder) device->Destroy(i->second.placeholder); }
 		textures.clear();
-		for (std::map<RenderingInstancedComponent*, InstancesGpu>::iterator i = instanceBuffers.begin(); i != instanceBuffers.end(); ++i) if (i->second.buffer) device->Destroy(i->second.buffer);
-		instanceBuffers.clear();
+		DropInstances();
 		for (std::map<CustomShaderMaterial*, CustomGroup>* m : { &customGroups, &customPrepassGroups })
 		{
 			for (std::map<CustomShaderMaterial*, CustomGroup>::iterator i = m->begin(); i != m->end(); ++i) if (i->second.group) device->Destroy(i->second.group);
