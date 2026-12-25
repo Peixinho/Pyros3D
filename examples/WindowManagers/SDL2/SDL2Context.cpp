@@ -207,6 +207,7 @@ namespace p3d {
 #endif
         if (rview != NULL)
             SDL_DestroyWindow(rview);
+        PyrosJoystick::TheReader().Stop();     // (it reads what SDL is about to let go)
         SDL_Quit();
     }
 
@@ -240,7 +241,7 @@ namespace p3d {
         InputManager::BeginTouchFrame();
         // (the sticks, pads and wheels, and the window's own messages, each timed by itself: a freeze "in the events" says
         // which of them held the frame - SDL reads its list of devices again, here, whenever one comes or goes)
-        { PYROS_PROFILE_SCOPE("Input.Sticks"); SDL_JoystickUpdate(); }
+        { PYROS_PROFILE_SCOPE("Input.Sticks"); PyrosJoystick::Read(); }
         { PYROS_PROFILE_SCOPE("Input.Window"); SDL_PumpEvents(); }
         PYROS_PROFILE_SCOPE("Input.Events");
         while (SDL_PollEvent(&sdl_event) > 0)

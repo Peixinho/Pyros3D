@@ -24,6 +24,18 @@
 #include <thread>
 #include <Pyros3D/Core/InputManager/InputManager.h>
 #include <SDL2/SDL.h>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <objbase.h>
+#undef near
+#undef far
+#endif
 
 namespace PyrosGamepad {
 
@@ -175,6 +187,43 @@ namespace PyrosJoystick {
 		if (SDL_InitSubSystem(SDL_INIT_JOYSTICK) != 0) return;
 		SDL_InitSubSystem(SDL_INIT_HAPTIC);   // without it: input, no force
 		SDL_JoystickEventState(SDL_ENABLE);
+	}
+
+	// The sticks read on a thread of their own (Windows): SDL looks for devices again whenever Windows says that one may have
+	// come or gone, inside the same call that reads them, and with a wheel plugged in that takes 45 to 60 ms - three times
+	// in two seconds, each a frame of the game held. What it reads comes to the game as events, as before; a search then
+	// holds up nothing but itself. Read a thousand times a second, so what a frame gets is never older than it was.
+	// (The Mac's sticks must be read on the thread that opened them, and a page has one thread: there as before.)
+	// PYROS_STICKS_ON_FRAME: as it was
+	struct Reader {
+		std::thread thread; std::atomic<bool> stop{ false };
+		~Reader() { Stop(); }
+		void Stop() { stop = true; if (thread.joinable()) thread.join(); stop = false; }
+	};
+	inline Reader &TheReader() { static Reader r; return r; }
+
+	// Once a frame, before the events are taken: true where they were read here and now
+	inline bool Read()
+	{
+#if defined(_WIN32) || defined(PYROS_STICKS_THREAD)
+		static const bool here = SDL_getenv("PYROS_STICKS_ON_FRAME") != NULL;
+		Reader &r = TheReader();
+		if (!here && SDL_WasInit(SDL_INIT_JOYSTICK))
+		{
+			if (!r.thread.joinable() && !r.stop) r.thread = std::thread([&r]() {
+#ifdef _WIN32
+				const HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);     // (what looks for the devices asks COM)
+#endif
+				while (!r.stop) { SDL_JoystickUpdate(); SDL_Delay(1); }
+#ifdef _WIN32
+				if (SUCCEEDED(com)) CoUninitialize();
+#endif
+			});
+			return false;
+		}
+#endif
+		SDL_JoystickUpdate();
+		return true;
 	}
 
 	inline int SlotOf(const SDL_JoystickID id)
