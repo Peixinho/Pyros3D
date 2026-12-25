@@ -6924,7 +6924,10 @@ namespace p3d {
 	{
 		if (!threaded) return;
 		std::unique_lock<std::mutex> l(workerMutex);
+		if (!workerBusy) return;
+		device->HostWaits(true);     // (a frame held for its turn now holds the game: VulkanDevice's PacePresent)
 		workerDone.wait(l, [this] { return !workerBusy; });
+		device->HostWaits(false);
 	}
 
 	void SceneRenderer::WaitAllIdle()

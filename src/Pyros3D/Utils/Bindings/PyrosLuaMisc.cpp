@@ -468,6 +468,20 @@ namespace p3d {
 		// (logSlowFrames) beside the engine's, so a stutter in a script says which part of it took the time
 		lua->set_function("profileBegin", [](const std::string &name) { FrameProfiler::Instance().Begin(name.c_str()); });
 		lua->set_function("profileEnd", []() { FrameProfiler::Instance().End(); });
+		// profileFrame(): the last frame's scopes and what each took, ms - { name = ms }, one of several runs their sum -
+		// those of a twentieth of a millisecond or more, and the render thread's (RT.Execute, ...). For a game's own log of
+		// where the processor's time goes; nil while nothing is being measured (logSlowFrames, the profiler's window)
+		lua->set_function("profileFrame", [](sol::this_state L) -> sol::object {
+			const FrameProfiler &fp = FrameProfiler::Instance();
+			if (!fp.IsEnabled() || fp.ScopeCount() == 0) return sol::lua_nil;
+			std::map<std::string, f64> sums;
+			for (uint32 i = 0; i < fp.ScopeCount(); i++) sums[fp.ScopeAt(i).name] += fp.ScopeAt(i).ms;
+			for (uint32 i = 0; i < fp.CounterCount(); i++) if (std::strncmp(fp.CounterAt(i).name, "RT.", 3) == 0) sums[fp.CounterAt(i).name] = fp.CounterAt(i).ms;
+			sol::state_view lv(L);
+			sol::table t = lv.create_table();
+			for (const std::pair<const std::string, f64> &s : sums) if (s.second >= 0.05) t[s.first] = s.second;
+			return t;
+		});
 		lua->set_function("logSlowFrames", [](const std::string &path, const f64 ms) {
 			FrameProfiler::LogSlowFrames(path.c_str(), ms);
 		});

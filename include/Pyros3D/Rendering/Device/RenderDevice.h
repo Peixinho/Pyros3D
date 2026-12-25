@@ -366,6 +366,9 @@ namespace p3d { namespace gfx {
 		// Frames shown on the display's refresh (on), or as fast as they are made (off: whole frames still where the
 		// surface has a way - Vulkan's mailbox). Between frames, as ResizeSurface.
 		virtual void SetVSync(bool on) { (void)on; }
+		// The game's thread stands waiting for the render thread (on), and goes on (off): a frame held for its turn
+		// (SetFramePacing) costs the game nothing until then. From any thread.
+		virtual void HostWaits(bool on) { (void)on; }
 		virtual bool VSync() const { return true; }
 		// The next frame shown, written to `path` as a PNG - as it is on the screen (a game's photo mode). From any
 		// thread; false where the device has no way to read its screen back.

@@ -367,6 +367,8 @@ namespace p3d { namespace gfx {
 			void Present() override;
 			void PacePresent();
 			void SetFramePacing(const bool on) override { pacing = on; }
+			void HostWaits(bool on) override { hostWaits.store(on, std::memory_order_relaxed); }
+			std::atomic<bool> hostWaits{ false };
 			std::atomic<bool> pacing{ false };
 			double paceGpuMs = 0.0, paceLeadMs = 0.0, waitedAtShown = 0.0;     // (the GPU's frame, and the processor's from a frame shown to the next handed over: PacePresent)
 			std::chrono::steady_clock::time_point lastReady, lastShown; double paceMs = 0.0, lastGap = 0.0;
@@ -2075,14 +2077,16 @@ namespace p3d { namespace gfx {
 				Clock::time_point until = std::min(turn, most);
 				// (and never so long that the GPU runs dry: it draws this frame once it is done with the one before, and the
 				// next takes the processor this long from here to hand over. Held for its turn, a frame that left the GPU
-				// waiting set the pace of those after it: up to a tenth of the frame rate, gone in waiting)
+				// waiting set the pace of those after it: up to a tenth of the frame rate, gone in waiting. Only while the game
+				// itself stands waiting for this thread: with its own work still to do the GPU runs dry whatever is done here,
+				// and the frame let go at once came 3 and 6 ms apart for nothing)
 				const VkFence before = frames[(frame + 1) % kFrames].fence;
 				double gpuMs = 0.0; { std::lock_guard<std::mutex> l(statsMutex); gpuMs = gpuStats.gpuSpanMs; }
 				paceGpuMs = gpuMs <= 0.0 ? 0.0 : paceGpuMs <= 0.0 ? gpuMs : paceGpuMs + (gpuMs - paceGpuMs) * 0.1;
 				bool drawing = false;
 				while (Clock::now() < until)
 				{
-					if (!drawing && paceGpuMs > 0.0 && vkGetFenceStatus(device, before) == VK_SUCCESS)
+					if (!drawing && paceGpuMs > 0.0 && hostWaits.load(std::memory_order_relaxed) && vkGetFenceStatus(device, before) == VK_SUCCESS)
 					{
 						drawing = true;
 						until = std::min(until, Clock::now() + std::chrono::microseconds((long long)(std::max(0.0, paceGpuMs - paceLeadMs * 1.15 - 0.15) * 1000.0)));

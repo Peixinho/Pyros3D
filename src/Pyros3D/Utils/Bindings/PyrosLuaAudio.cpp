@@ -173,6 +173,8 @@ namespace p3d {
 					[](const std::string &file, bool stream, std::shared_ptr<AudioBus> bus) { return std::make_shared<AudioSource>(file, stream, bus); }
 				),
 				"isLoaded", &AudioSource::IsLoaded,
+				// the file read and decoded now, not at its first play(): a frame of the game waited for that
+				"load", &AudioSource::EnsureLoaded,
 				"getFile", &AudioSource::GetFile,
 				"play", &AudioSource::Play,
 				"pause", &AudioSource::Pause,

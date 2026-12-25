@@ -150,6 +150,7 @@ namespace p3d {
     {
         CreateKeyboardMap();
 
+        SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");     // (GetEvents does, timed)
         if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0)
         {
             echo(std::string("ERROR: SDL_Init failed: ") + SDL_GetError());
@@ -237,6 +238,10 @@ namespace p3d {
         { PYROS_PROFILE_SCOPE("Input.Force"); PyrosJoystick::Pump(); }
         SDL_Event sdl_event;
         InputManager::BeginTouchFrame();
+        // (the sticks, pads and wheels, and the window's own messages, each timed by itself: a freeze "in the events" says
+        // which of them held the frame - SDL reads its list of devices again, here, whenever one comes or goes)
+        { PYROS_PROFILE_SCOPE("Input.Sticks"); SDL_JoystickUpdate(); }
+        { PYROS_PROFILE_SCOPE("Input.Window"); SDL_PumpEvents(); }
         PYROS_PROFILE_SCOPE("Input.Events");
         while (SDL_PollEvent(&sdl_event) > 0)
         {
