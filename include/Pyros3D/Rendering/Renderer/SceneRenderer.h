@@ -458,6 +458,7 @@ namespace p3d {
 			Matrix model; Vec3 center; f32 radius = 0.f, distance = 0.f;
 			bool visible = false, caster = false, transparent = false;
 			gfx::Pipeline pipeline, pipelineInstanced; gfx::BindGroup group;     // (pipelineInstanced: its pipeline drawing many at once)
+			gfx::Pipeline plain, plainInstanced;                 // (its one draw, where it has two: SceneDepthReady)
 			gfx::Pipeline cutPipeline, cutPipelineInstanced;     // (alpha-cut: its cut alone, ahead of its light at that depth - `pipeline` then)
 			gfx::Buffer instances; uint32 instanceCount = 0;     // (an instanced component's: its per-instance stream)
 			uint64 instanceSerial = 0;                           // (which making of that stream: InstancesGpu::serial)
@@ -485,7 +486,8 @@ namespace p3d {
 			// impostor's numbers; its draw data (itemData[dataIndex]), a custom surface's parameters' offset and its prepass
 			// pipeline and group, its colours' stream
 			f32 uv[4] = { 1.f, 1.f, 0.f, 0.f }; f32 alphaCutoff = 0.f; f32 wind[4] = { 0.f, 0.f, 0.f, 0.f }; Vec4 impostorData;
-			bool alphaTestOption = false, textRendering = false; uint8 customCull = 0;
+			bool alphaTestOption = false, textRendering = false; uint8 customCull = 0, cull = 0;
+			bool mayDiscard = false;   // (a custom surface that may let a pixel go)
 			bool sided = false;        // (drawn from its mesh's `sided` indices, back faces culled - SidedFor)
 			uint32 dataIndex = ~0u, customParams = 0;
 			gfx::Pipeline customPrepass; gfx::BindGroup customPrepassGroup; gfx::Buffer colors;
@@ -544,7 +546,7 @@ namespace p3d {
 			gfx::Shader shader, vertex, vertexInstanced, vertexSkinned;     // (its own vertex stage, where its source has a Vertex())
 			std::vector<std::pair<std::string, bool> > params;     // (name, vec4)
 			std::vector<std::string> textures;
-			bool failed = false;
+			bool failed = false, mayDiscard = false;     // (mayDiscard: its text has a discard in it)
 			std::string name, prepassName;     // (its material's file, for the device's messages - "Renderer.CustomSurface Sea.glsl")
 		};
 		struct CustomKey
@@ -786,6 +788,12 @@ namespace p3d {
 		void CreateClouds();
 		void RecordClouds(gfx::CommandList* cl, const uint32 frameOffset, const uint32 slot, const uint32 cur);
 		// Ambient occlusion: a 1x depth prepass, GTAO at half resolution, blurred both ways (aoA is the result)
+		// (the prepass's five - plain, instanced, skinned, alpha, alpha instanced - with back faces culled and with front ones:
+		// where the scene pass starts from its depth, what that culls must not be in it)
+		gfx::Pipeline depthCulled[2][5];
+		gfx::Shader sceneDepthFS; gfx::Pipeline sceneDepthPipeline; gfx::BindGroup sceneDepthGroup;
+		bool sceneDepth = false;     // (this frame's scene pass starts from the prepass's depth)
+		bool SceneDepthReady(const bool perspective) const;
 		gfx::Pipeline depthPipeline, depthInstPipeline, gtaoPipeline, aoBlurPipeline;
 		// (the far cascades drawn in turns, one a frame, at a high frame rate: which stay as they are this frame, and what
 		// each was last drawn from)

@@ -457,6 +457,14 @@ namespace p3d {
 		const uint32_t kDepthCopyFrag[] = {
 #include "shaders/depthcopy.frag.inc"
 		};
+		const uint32_t kSceneDepthFrag[] = {
+#include "shaders/scenedepth.frag.inc"
+		};
+#if defined(PYROS_RENDERER_WGSL)
+		const char* const kSceneDepthFragWgsl =
+#include "shaders/scenedepth.frag.wgsl.inc"
+			;
+#endif
 #if defined(PYROS_RENDERER_WGSL)
 		const char* const kBeamsFragWgsl =
 #include "shaders/beams.frag.wgsl.inc"
@@ -1248,6 +1256,7 @@ namespace p3d {
 		s.spirv = kFxaaFrag; s.spirvWords = sizeof(kFxaaFrag) / 4; PYROS_WGSL(s, kFxaaFrag); s.debugName = "fxaa.frag"; fxaaFS = device->CreateShader(s);
 		s.spirv = kPresentFrag; s.spirvWords = sizeof(kPresentFrag) / 4; PYROS_WGSL(s, kPresentFrag); s.debugName = "present.frag"; presentFS = device->CreateShader(s);
 		s.spirv = kDepthCopyFrag; s.spirvWords = sizeof(kDepthCopyFrag) / 4; PYROS_WGSL(s, kDepthCopyFrag); s.debugName = "depthcopy.frag"; depthCopyFS = device->CreateShader(s);
+		s.spirv = kSceneDepthFrag; s.spirvWords = sizeof(kSceneDepthFrag) / 4; PYROS_WGSL(s, kSceneDepthFrag); s.debugName = "scenedepth.frag"; sceneDepthFS = device->CreateShader(s);
 		s.spirv = kSurfaceFragImpostor; s.spirvWords = sizeof(kSurfaceFragImpostor) / 4; PYROS_WGSL(s, kSurfaceFragImpostor); s.debugName = "surface.frag (impostor)"; surfaceImpostorFS = device->CreateShader(s);
 		s.spirv = kBeamsFrag; s.spirvWords = sizeof(kBeamsFrag) / 4; PYROS_WGSL(s, kBeamsFrag); s.debugName = "beams.frag"; beamsFS = device->CreateShader(s);
 		s.spirv = kBeamsCompositeFrag; s.spirvWords = sizeof(kBeamsCompositeFrag) / 4; PYROS_WGSL(s, kBeamsCompositeFrag); s.debugName = "beamscomposite.frag"; beamsCompositeFS = device->CreateShader(s);
@@ -2276,12 +2285,21 @@ namespace p3d {
 		d.cull = gfx::Cull::None; d.depthTest = d.depthWrite = true; d.depthCompare = gfx::Compare::GreaterEqual;
 		d.colorCount = 1; d.colorFormats[0] = gfx::Format::RG16F; d.depthFormat = kDepthFormat; d.debugName = "Renderer.DepthPrepass";     // (and each surface's move on screen)
 		depthPipeline = device->CreatePipeline(d);
+		const auto culled = [this](const gfx::GraphicsPipelineDesc &whole, const int kind)
+		{
+			for (int front = 0; front < 2; front++)
+			{
+				gfx::GraphicsPipelineDesc c = whole; c.cull = front ? gfx::Cull::Front : gfx::Cull::Back; c.frontCounterClockwise = true;
+				depthCulled[front][kind] = device->CreatePipeline(c);
+			}
+		};
+		culled(d, 0);
 		{
 			gfx::GraphicsPipelineDesc ds = d;
 			ds.vertex = depthSkinVS; ds.bindings.push_back({ 2, 32, false });
 			ds.attributes.push_back({ 8, 2, gfx::Format::RGBA32F, 0 }); ds.attributes.push_back({ 9, 2, gfx::Format::RGBA32F, 16 });
 			ds.debugName = "Renderer.DepthPrepass (skinned)";
-			depthSkinPipeline = device->CreatePipeline(ds);
+			depthSkinPipeline = device->CreatePipeline(ds); culled(ds, 2);
 		}
 		{
 			// (alpha-cut: the texcoord in, and the base colour map and its sampler for the cut)
@@ -2290,12 +2308,20 @@ namespace p3d {
 			da.material.push_back({ 3, gfx::BindingKind::Texture2D, false, true }); da.material.push_back({ 4, gfx::BindingKind::Sampler, false, true });
 			da.attributes.push_back({ 2, 0, gfx::Format::RG32F, 24 });
 			da.debugName = "Renderer.DepthPrepass (alpha)";
-			depthAlphaPipeline = device->CreatePipeline(da);
+			depthAlphaPipeline = device->CreatePipeline(da); culled(da, 3);
 			da.vertex = depthInstAlphaVS; AddInstanceStream(da); da.debugName = "Renderer.DepthPrepass (instanced, alpha)";
-			depthInstAlphaPipeline = device->CreatePipeline(da);
+			depthInstAlphaPipeline = device->CreatePipeline(da); culled(da, 4);
 		}
 		d.vertex = depthInstVS; AddInstanceStream(d); d.debugName = "Renderer.DepthPrepass (instanced)";
-		depthInstPipeline = device->CreatePipeline(d);
+		depthInstPipeline = device->CreatePipeline(d); culled(d, 1);
+		{
+			gfx::GraphicsPipelineDesc sd;
+			sd.vertex = fullscreenVS; sd.fragment = sceneDepthFS; sd.cull = gfx::Cull::None;
+			sd.material = { { 0, gfx::BindingKind::Uniform, true, true, false, true }, { 1, gfx::BindingKind::DepthTexture, false, true }, { 2, gfx::BindingKind::Sampler, false, true } };
+			sd.depthTest = sd.depthWrite = true; sd.depthCompare = gfx::Compare::Always; sd.colorWrite = false;
+			sd.colorCount = 1; sd.colorFormats[0] = kHdrFormat; sd.depthFormat = kDepthFormat; sd.debugName = "Renderer.SceneDepth";
+			sceneDepthPipeline = device->CreatePipeline(sd);
+		}
 		gfx::GraphicsPipelineDesc g;
 		g.vertex = fullscreenVS; g.cull = gfx::Cull::None; g.depthTest = g.depthWrite = false;
 		g.colorCount = 1; g.colorFormats[0] = gfx::Format::R8;
@@ -2306,6 +2332,16 @@ namespace p3d {
 		g.fragment = aoBlurFS; g.material.push_back({ 3, gfx::BindingKind::Texture2D, false, true });
 		g.drawDataBytes = 16; g.debugName = "Renderer.AOBlur";
 		aoBlurPipeline = device->CreatePipeline(g);
+	}
+
+	// Whether this frame's scene pass can start from the prepass's depth (scenedepth.frag): a perspective view, one sample,
+	// its pipelines ready. PYROS_DEPTH_AGAIN: never - what is round the eye and the plants draw their depth again, to compare
+	bool SceneRenderer::SceneDepthReady(const bool perspective) const
+	{
+		static const TestSwitch again("PYROS_DEPTH_AGAIN");
+		if (again.On() || kSceneSamples > 1 || !perspective || !device->PipelineReady(sceneDepthPipeline)) return false;
+		for (const gfx::Pipeline (&row)[5] : depthCulled) for (const gfx::Pipeline &p : row) if (!device->PipelineReady(p)) return false;
+		return true;
 	}
 
 	// Whether this frame's big instanced sets are tested against its solid things' depth: there are some, and the picture is
@@ -2389,6 +2425,8 @@ namespace p3d {
 			{
 				const DrawItem &it = items[i];
 				if (cullByDepth && (it.cullArgs ? 1 : 0) != half) continue;
+				// (a surface of its own that may let a pixel go: whole here, what is seen through it would be missing from the light)
+				if (sceneDepth && it.mayDiscard) continue;
 				if (it.material && it.alphaTestOption && !(alphaReady && it.alphaCut && it.baseMap && !it.skinned)) continue;
 				if (it.lodFade != 0.f && !alphaReady) continue;     // (a crossfade's levels: in the prepass dithered, or not at all)
 				if (it.impostor) continue;     // (its depth is its own stage's: drawn by the lit pass alone)
@@ -2417,6 +2455,8 @@ namespace p3d {
 					const bool cut = (di.alphaCut || di.lodFade != 0.f || di.fades) && di.baseMap;
 					const int want = cut ? (instanced ? 4 : 3) : instanced ? 1 : di.skinned ? 2 : 0;
 					if (want == 2 && !device->PipelineReady(depthSkinPipeline)) continue;
+					// (the faces the light culls, culled here too where the light starts from this depth)
+					const int side = !sceneDepth || di.cull == CullFace::DoubleSided ? -1 : di.cull == CullFace::FrontFace ? 1 : 0;
 					if (cut)
 					{
 						gfx::BindGroup &g = depthAlphaGroups[di.baseMap.id];
@@ -2429,9 +2469,9 @@ namespace p3d {
 							e[4].binding = 4; e[4].sampler = materialSampler;
 							g = device->CreateBindGroup(depthAlphaPipeline, e, 5);
 						}
-						cl->SetPipeline(want == 4 ? depthInstAlphaPipeline : depthAlphaPipeline); cl->SetBindGroup(g, depthOffsets, 2); instBound = -1;
+						cl->SetPipeline(side >= 0 ? depthCulled[side][want] : want == 4 ? depthInstAlphaPipeline : depthAlphaPipeline); cl->SetBindGroup(g, depthOffsets, 2); instBound = -1;
 					}
-					else if (want != instBound) { cl->SetPipeline(want == 1 ? depthInstPipeline : want == 2 ? depthSkinPipeline : depthPipeline); cl->SetBindGroup(depthGroup, depthOffsets, 2); instBound = want; }
+					else if (want + (side + 1) * 8 != instBound) { cl->SetPipeline(side >= 0 ? depthCulled[side][want] : want == 1 ? depthInstPipeline : want == 2 ? depthSkinPipeline : depthPipeline); cl->SetBindGroup(depthGroup, depthOffsets, 2); instBound = want + (side + 1) * 8; }
 					f32 models[52] = {};
 					if (cut)
 					{
@@ -5027,12 +5067,14 @@ namespace p3d {
 		PYROS_PROFILE_SCOPE("R.SurfaceFor");
 		ref.revision = material->GetSurfaceRevision(); ref.surface = nullptr; ref.materialId = material->GetInternalID();
 		const std::string &source = material->GetSurfaceSource();
+		const bool mayDiscard = source.find("discard") != std::string::npos;
 		hash = 14695981039346656037ull;
 		for (unsigned char c : source) { hash ^= c; hash *= 1099511628211ull; }
 		ref.hash = hash;
 		std::map<uint64, CustomSurface>::iterator found = customSurfaces.find(hash);
 		if (found != customSurfaces.end()) return ref.surface = found->second.failed ? nullptr : &found->second;
 		CustomSurface &cs = customSurfaces[hash];
+		cs.mayDiscard = mayDiscard;
 		{
 			const std::string &file = material->GetShaderFile();
 			const std::string base = file.substr(file.find_last_of("/\\") == std::string::npos ? 0 : file.find_last_of("/\\") + 1);
@@ -5586,7 +5628,7 @@ namespace p3d {
 			if (md.gpu) { const uint64 c = ContentRevision(rm->Geometry); if (c != md.content) { md.gpu = MeshFor(rm->Geometry); md.content = c; md.placeKnown = false; if (md.gpu && md.cull == CullFace::DoubleSided) SidedFor(rm->Geometry, md.gpu); } md.contentSeenAt = contentScan; }
 			if (!md.gpu || (md.cm && !md.surface)) continue;
 			DrawItem it;
-			it.mesh = rm; it.material = md.gm; it.custom = md.cm; it.movesItself = md.movesItself;
+			it.mesh = rm; it.material = md.gm; it.custom = md.cm; it.movesItself = md.movesItself; it.mayDiscard = md.surface && md.surface->mayDiscard;
 			it.vertexColor = md.vertexColor && md.gm; it.sortOrder = rc->GetSortOrder(); it.lensCut = rc->screenLensCut;
 			it.gpu = md.gpu;
 			it.sided = md.sided && md.gpu->sided && md.gpu->sidedCount > 0;
@@ -5668,6 +5710,7 @@ namespace p3d {
 			}
 			it.transparent = md.transparent;
 			it.alphaCut = md.alphaCut;
+			it.cull = it.sided ? (uint8)CullFace::DoubleSided : md.cm ? it.customCull : (uint8)md.cull;     // (sided: its faces are both there)
 			if (it.alphaCut) it.baseMap = md.baseMap;     // (the shadow's cut, and the depth prepass's)
 			it.impostor = md.impostor;
 			it.lodLevel = rm->LodLevel;
@@ -5837,7 +5880,7 @@ namespace p3d {
 			else if (md.cut)
 			{
 				// (its two draws once all of theirs are ready - until then the one, with the cut in it)
-				if (device->PipelineReady(md.cut) && device->PipelineReady(md.pipeline)) { it.cutPipeline = md.cut; it.cutPipelineInstanced = md.cutInstanced; }
+				if (device->PipelineReady(md.cut) && device->PipelineReady(md.pipeline)) { it.cutPipeline = md.cut; it.cutPipelineInstanced = md.cutInstanced; it.plain = md.plain; it.plainInstanced = md.plainInstanced; }
 				else { it.pipeline = md.plain; it.pipelineInstanced = md.plainInstanced; }
 				if (it.cutPipeline && md.pipelineInstanced && !(device->PipelineReady(md.cutInstanced) && device->PipelineReady(md.pipelineInstanced))) { it.pipelineInstanced = gfx::Pipeline(); it.cutPipelineInstanced = gfx::Pipeline(); }
 			}
@@ -5922,6 +5965,14 @@ namespace p3d {
 		notDrawnYet = 0;
 		for (const DrawItem &x : items) if (x.visible && !x.group) notDrawnYet++;     // (its pipeline still being made: not drawn this frame)
 		notDrawnYet += texturesHeld;     // (and those whose maps were not all made: the oak's leaves, black in 58 of an impostor bake's 64 views)
+		sceneDepth = SceneDepthReady(!view.orthographic);
+		// (what had its depth drawn ahead of its light, in one draw now - but for leaves, and what is mid crossfade, whose light
+		// alone does not cut as the prepass did)
+		if (sceneDepth) for (DrawItem &x : items) if (x.cutPipeline && !x.alphaCut && x.lodFade == 0.f)
+		{
+			x.pipeline = x.plain; x.pipelineInstanced = x.plainInstanced;
+			x.cutPipeline = gfx::Pipeline(); x.cutPipelineInstanced = gfx::Pipeline();
+		}
 		for (uint32 i = 0; i < items.size(); i++)
 		{
 			// (text in the world: drawn unlit, as text - the characters' colours ride in its normals)
@@ -6052,7 +6103,7 @@ namespace p3d {
 		aoRT = gfx::Texture(); rtReflectTex = gfx::Texture();
 		if (rtReflectGroup) { device->Destroy(rtReflectGroup); rtReflectGroup = gfx::BindGroup(); }
 		if (rtShadowGroup) { device->Destroy(rtShadowGroup); rtShadowGroup = gfx::BindGroup(); }
-		for (gfx::BindGroup* g : { &depthGroup, &depthTilesGroup, &gtaoGroup, &aoBlurGroupH, &aoBlurGroupV }) if (*g) { device->Destroy(*g); *g = gfx::BindGroup(); }
+		for (gfx::BindGroup* g : { &sceneDepthGroup, &depthGroup, &depthTilesGroup, &gtaoGroup, &aoBlurGroupH, &aoBlurGroupV }) if (*g) { device->Destroy(*g); *g = gfx::BindGroup(); }
 		for (std::map<std::array<uint32_t, 5>, gfx::BindGroup>::iterator i = surfaceGroups.begin(); i != surfaceGroups.end(); ++i) device->Destroy(i->second);
 		surfaceGroups.clear();
 		for (std::map<CustomShaderMaterial*, CustomGroup>::iterator i = customGroups.begin(); i != customGroups.end(); ++i) if (i->second.group) device->Destroy(i->second.group);
@@ -7483,6 +7534,20 @@ namespace p3d {
 				pass.width = targetWidth; pass.height = targetHeight; pass.debugName = "Scene";
 				cl->BeginPass(pass);
 				cl->SetViewport(0.f, 0.f, (f32)targetWidth, (f32)targetHeight);
+				if (sceneDepth && scene)
+				{
+					if (!sceneDepthGroup)
+					{
+						gfx::Device::BindGroupEntry e[3];
+						e[0].binding = 0; e[0].buffer = frameData; e[0].size = sizeof(FrameData);
+						e[1].binding = 1; e[1].texture = prepassDepth;
+						e[2].binding = 2; e[2].sampler = pointClamp;
+						sceneDepthGroup = device->CreateBindGroup(sceneDepthPipeline, e, 3);
+					}
+					cl->SetPipeline(sceneDepthPipeline);
+					cl->SetBindGroup(sceneDepthGroup, &frameOffset, 1);
+					cl->Draw(3, 1, 0, 0);
+				}
 
 				if (scene)
 				{
