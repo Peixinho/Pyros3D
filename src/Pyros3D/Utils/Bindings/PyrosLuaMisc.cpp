@@ -17,6 +17,7 @@
 #include <Pyros3D/Physics/PhysicsEngines/IPhysics.h>
 #include <Pyros3D/Rendering/Components/Foliage/FarForest.h>
 #include <Pyros3D/Utils/Profiler/FrameProfiler.h>
+#include <Pyros3D/Utils/TestSwitch/TestSwitch.h>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -482,6 +483,9 @@ namespace p3d {
 			for (const std::pair<const std::string, f64> &s : sums) if (s.second >= 0.05) t[s.first] = s.second;
 			return t;
 		});
+		// setTestSwitch("PYROS_NO_PACING", true): one of the engine's switches for comparing one way of doing a thing with
+		// another (TestSwitch), as its environment variable would - from now on, so a game can measure itself both ways
+		lua->set_function("setTestSwitch", [](const std::string &name, const bool on) { TestSwitch::Set(name, on); });
 		lua->set_function("logSlowFrames", [](const std::string &path, const f64 ms) {
 			FrameProfiler::LogSlowFrames(path.c_str(), ms);
 		});

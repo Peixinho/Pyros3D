@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <chrono>
 #include <Pyros3D/Utils/Profiler/FrameProfiler.h>
+#include <Pyros3D/Utils/TestSwitch/TestSwitch.h>
 #include <Pyros3D/Rendering/Device/DisplayHdr.h>
 #include <Pyros3D/Rendering/Device/RenderDevice.h>
 #include <cstdlib>
@@ -2062,14 +2063,14 @@ namespace p3d { namespace gfx {
 		// up by it. PYROS_NO_PACING: none
 		void VulkanDevice::PacePresent()
 		{
-			static const bool off = getenv("PYROS_NO_PACING") != NULL;
+			static const TestSwitch off("PYROS_NO_PACING");
 			typedef std::chrono::steady_clock Clock;
 			const Clock::time_point ready = Clock::now();
 			const double gap = std::chrono::duration<double, std::milli>(ready - lastReady).count();
 			lastReady = ready;
 			if (gap > 60.0 || gap <= 0.0) { paceMs = 0.0; lastShown = ready; return; }     // (a load, a stall: from here again)
 			paceMs = paceMs <= 0.0 ? gap : paceMs + (std::min(gap, paceMs * 2.0) - paceMs) * 0.06;
-			if (!off && pacing)
+			if (!off.On() && pacing)
 			{
 				const Clock::time_point turn = lastShown + std::chrono::microseconds((long long)(paceMs * 0.975 * 1000.0));
 				// (never held long: half a frame, 6 ms)

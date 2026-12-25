@@ -6,6 +6,7 @@
 //============================================================================
 
 #include <Pyros3D/Utils/Profiler/FrameProfiler.h>
+#include <Pyros3D/Utils/TestSwitch/TestSwitch.h>
 #include <Pyros3D/Rendering/Renderer/ImpostorBaker.h>
 #include <Pyros3D/Rendering/Renderer/SceneRenderer.h>
 #include <Pyros3D/SceneGraph/SceneGraph.h>
@@ -2311,8 +2312,8 @@ namespace p3d {
 	// one worth it (PYROS_PLANT_OCCLUSION=0: never, to compare)
 	bool SceneRenderer::CullsByDepth() const
 	{
-		static const bool wanted = !(getenv("PYROS_PLANT_OCCLUSION") && getenv("PYROS_PLANT_OCCLUSION")[0] == '0');
-		if (!wanted || !cullPerspective || !depthTiles || !device->PipelineReady(depthTilesPipeline) || !device->PipelineReady(instanceCullPipeline)
+		static const TestSwitch unwanted("PYROS_PLANT_OCCLUSION", "0");
+		if (unwanted.On() || !cullPerspective || !depthTiles || !device->PipelineReady(depthTilesPipeline) || !device->PipelineReady(instanceCullPipeline)
 			|| !device->PipelineReady(depthPipeline)) return false;
 		for (const DrawItem &it : items) if (it.cullArgs) return true;
 		return false;
@@ -2702,11 +2703,11 @@ namespace p3d {
 				// (a far cascade - the third and the fourth, by turns - as it was drawn last frame: at a hundred frames a second
 				// and more, what it holds has moved a few centimetres, over texels as big. A little wider than its slice, for
 				// how far the eye has gone and turned since. PYROS_CASCADES_EVERY=1: each every frame)
-				static const bool turnsOff = getenv("PYROS_CASCADES_EVERY") != nullptr || getenv("PYROS_SHADOW_KEEP_OFF") != nullptr;
+				static const TestSwitch turnsOff("PYROS_CASCADES_EVERY"), keepNone("PYROS_SHADOW_KEEP_OFF");
 				static const bool turnsAlways = getenv("PYROS_CASCADES_TURNS") != nullptr;     // (at any frame rate: to look at)
 				CascadeDrawn &was = cascadeDrawn[c];
 				cascadeKept[c] = false;
-				if (c >= 2 && !turnsOff)
+				if (c >= 2 && !turnsOff.On() && !keepNone.On())
 				{
 					radius *= 1.02f;
 					if (((frameNumber + c) & 1) && was.frame + 1 == frameNumber && shadowAtlasDrawn && device->PipelineReady(shadowClearPipeline)
@@ -3188,8 +3189,8 @@ namespace p3d {
 		if (it.vertexColor && it.colors) cl->SetVertexBuffer(3, it.colors, 0);     // (PrepareItems)
 		// (a big mesh in pieces - a circuit, a town: the pieces this view can see, those next to each other one draw. Whole, all
 		// of it was drawn whichever way the eye looked)
-		static const bool whole = getenv("PYROS_WHOLE_MESHES") != nullptr;     // (to compare)
-		if (culled && !whole && cullingOn && (it.sided ? it.gpu->sidedChunked : it.gpu->chunked) && !it.instances && !it.skinned && !it.movesItself && !it.transparent && it.wind[0] == 0.f && it.radius > 30.f)
+		static const TestSwitch whole("PYROS_WHOLE_MESHES");     // (to compare)
+		if (culled && !whole.On() && cullingOn && (it.sided ? it.gpu->sidedChunked : it.gpu->chunked) && !it.instances && !it.skinned && !it.movesItself && !it.transparent && it.wind[0] == 0.f && it.radius > 30.f)
 		{
 			const Matrix &w = it.model;
 			const f32 scale = std::sqrt(std::max(w.m[0] * w.m[0] + w.m[1] * w.m[1] + w.m[2] * w.m[2], std::max(w.m[4] * w.m[4] + w.m[5] * w.m[5] + w.m[6] * w.m[6], w.m[8] * w.m[8] + w.m[9] * w.m[9] + w.m[10] * w.m[10])));

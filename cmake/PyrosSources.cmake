@@ -67,6 +67,7 @@ set(PYROS_ENGINE_SOURCE
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Tween/Tweens.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Tween/TweenComponent.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/Profiler/FrameProfiler.cpp
+	${CMAKE_SOURCE_DIR}/src/Pyros3D/Utils/TestSwitch/TestSwitch.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Rendering/Components/Lights/ILightComponent.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Rendering/Components/Lights/PointLight/PointLight.cpp
 	${CMAKE_SOURCE_DIR}/src/Pyros3D/Rendering/Components/Lights/DirectionalLight/DirectionalLight.cpp
