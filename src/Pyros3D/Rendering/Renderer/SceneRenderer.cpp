@@ -5689,7 +5689,7 @@ namespace p3d {
 				// the prepass discard the same pixels)
 				// (and what is round the eye - a cockpit, a gun: its panels lie one behind another, two and three deep over half
 				// the picture. Its depth alone first, each pixel of it is lit once)
-				it.roundEye = it.radius < 6.f && it.distance - it.radius < 1.5f && md.gm && !md.transparent && !md.impostor && !instancedComponent && !it.skinned && !md.movesItself && !secondaryView;
+				it.roundEye = it.radius < 6.f && it.distance - it.radius < 1.5f && md.gm && !md.transparent && !md.impostor && !instancedComponent && !md.movesItself && !secondaryView;
 				if ((it.fades || it.roundEye) && md.gm && !md.transparent && !md.impostor)
 				{
 					if (!it.baseMap) it.baseMap = white;
@@ -5802,9 +5802,10 @@ namespace p3d {
 					key.grass = grass && !md.alphaCut ? 1 : 0;
 					md.pipeline = SurfacePipeline(key);
 					if (!instancedComponent && !md.transparent && !it.skinned && !key.vertexColor) { PipelineKey ik = key; ik.instanced = 1; md.pipelineInstanced = SurfacePipeline(ik); }
-					// (alpha-cut and opaque: its two draws as well - its cut, then its light at that depth)
+					// (alpha-cut and opaque: its two draws as well - its cut, then its light at that depth. And a posed one round the
+					// eye: a car bent by a crash is posed by its bones, all of it - without them its cockpit was lit three times over)
 					md.plain = md.pipeline; md.plainInstanced = md.pipelineInstanced; md.cut = gfx::Pipeline(); md.cutInstanced = gfx::Pipeline();
-					if ((md.alphaCut || md.wantsCut) && !md.transparent && !it.skinned)
+					if ((md.alphaCut || md.wantsCut) && !md.transparent && !(it.skinned && md.alphaCut))
 					{
 						PipelineKey ck = key; ck.cut = 1; md.cut = SurfacePipeline(ck);
 						PipelineKey lk = key; lk.cut = 2; lk.grass = grass ? 1 : 0; md.pipeline = SurfacePipeline(lk);
