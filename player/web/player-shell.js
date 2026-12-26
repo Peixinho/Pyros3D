@@ -25,11 +25,19 @@
   const MAX_DPR = 2;
   let wantLandscape = false;
 
+  let good = null;
   function resize() {
+    // (a window minimised, or drawn down to nothing: a canvas 9 by 0, and every frame an error. The picture stays as large
+    // as it was, and is there at once as the window comes back)
+    if (good && (canvas.clientWidth < 32 || canvas.clientHeight < 32)) {
+      if (canvas.width !== good[0] || canvas.height !== good[1]) { canvas.width = good[0]; canvas.height = good[1]; }
+      return;
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
     const w = Math.max(160, Math.round(canvas.clientWidth * dpr));
     const h = Math.max(120, Math.round(canvas.clientHeight * dpr));
     if (isTouch && wantLandscape) rotate.classList.toggle('gone', window.innerWidth >= window.innerHeight);
+    good = [w, h];
     if (canvas.width === w && canvas.height === h) return;
     // The game reads the canvas's size each frame and follows it. SDL's own
     // handler of the window's resize event runs before this (it sets the
@@ -391,6 +399,8 @@
     onRuntimeInitialized: function () { resize(); },
     // main() has returned: the game is set up and its first frame is next.
     postRun: [function () {
+      // (after SDL's own handler, which main() has added: what that made of the canvas is put right before a frame sees it)
+      window.addEventListener('resize', function () { if (canvas.width < 32 || canvas.height < 32) resize(); });
       if (moreToCome) loadRest(Module);
       setTimeout(function () { if (failed) return; askScreen(function () { overlay.classList.add('gone'); canvas.focus(); resize(); }); }, 200);
     }],
