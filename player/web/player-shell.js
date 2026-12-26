@@ -85,6 +85,75 @@
   const fsTarget = document.documentElement;
   const canFullscreen = !!(fsTarget.requestFullscreen || fsTarget.webkitRequestFullscreen);
   const standalone = navigator.standalone === true || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+  const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const recall = () => { try { return localStorage.getItem('pyros.screen'); } catch (e) { return null; } };
+  const remember = (v) => { try { localStorage.setItem('pyros.screen', v); } catch (e) {} };
+  // Asked by the game (its own Full screen setting), or by a gamepad: a browser gives the screen only to a click or a key
+  // of a moment ago - asked without one, it is taken at the next
+  let owed = false, seen = false;     // (seen: the game is on - what it kept from last time, asked as it starts, is not asked of the player's screen)
+  globalThis.pyrosFullscreen = function (on) {
+    if (!canFullscreen) return false;
+    if (!seen) return true;
+    remember(on ? 'full' : 'window');
+    if (on === isFull()) return true;
+    owed = on && !(navigator.userActivation && navigator.userActivation.isActive);
+    if (!owed) toggleFullscreen();
+    return true;
+  };
+  ['pointerdown', 'keydown'].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      if (e.type === 'keydown' && e.altKey && e.key === 'Enter' && canFullscreen) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (!e.repeat) { remember(isFull() ? 'window' : 'full'); toggleFullscreen(); }
+      } else if (owed) { owed = false; if (!isFull()) toggleFullscreen(); }
+    }, true);
+  });
+  // Escape is a game's pause: in full screen the browser is asked to leave it to the page (held down, it still leaves)
+  document.addEventListener('fullscreenchange', function () {
+    const k = navigator.keyboard;
+    if (!k || !k.lock) return;
+    if (isFull()) k.lock(['Escape']).catch(function () {}); else k.unlock();
+  });
+
+  // Before the game is seen, on a computer: the whole screen or the window - a click that the browser wants for the one
+  // (and for sound) anyway. What was chosen is kept: the window is not asked again, full screen is one click or key
+  function askScreen(then) {
+    const go = function () { seen = true; then(); };
+    const last = recall();
+    if (!canFullscreen || standalone || isTouch || isFull() || last === 'window') { go(); return; }
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:14px;flex-wrap:wrap;justify-content:center;margin-top:8px';
+    let over = false;
+    const done = function (full, pad) {
+      if (over) return;
+      over = true;
+      clearInterval(watch);
+      document.removeEventListener('keydown', key, true);
+      row.remove();
+      bar.parentElement.style.display = '';
+      go();
+      if (full && pad) { owed = true; remember('full'); } else pyrosFullscreen(full);
+    };
+    const make = function (text, full, big) {
+      const b = document.createElement('button');
+      b.textContent = text;
+      b.style.cssText = 'cursor:pointer;border-radius:8px;border:1px solid #fff6;color:#fff;font:' + (big ? '600 20px' : '16px') + ' system-ui;padding:' + (big ? '14px 30px' : '14px 20px') + ';background:' + (big ? '#c8281e' : '#222');
+      b.addEventListener('click', function () { done(full); });
+      row.appendChild(b);
+    };
+    make('Play full screen', true, true);
+    make('In the window', false, false);
+    const key = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopImmediatePropagation(); done(true); } };
+    document.addEventListener('keydown', key, true);
+    // (a gamepad's button starts it too; the screen follows at the first key or click)
+    const down = () => Array.from(navigator.getGamepads ? navigator.getGamepads() : []).some((g) => g && g.buttons.some((b, i) => b.pressed && i !== 6 && i !== 7));
+    let held = down();
+    const watch = setInterval(function () { const d = down(); if (d && !held) done(true, true); held = d; }, 60);
+    status('Ready');
+    bar.parentElement.style.display = 'none';
+    overlay.appendChild(row);
+  }
+
   function toggleFullscreen() {
     const on = document.fullscreenElement || document.webkitFullscreenElement;
     if (on) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
@@ -97,7 +166,7 @@
   }
   if (canFullscreen && !standalone) {
     fsBtn.classList.remove('gone');
-    fsBtn.addEventListener('click', toggleFullscreen);
+    fsBtn.addEventListener('click', function () { remember('full'); toggleFullscreen(); });
     ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (type) {
       document.addEventListener(type, function () {
         fsBtn.classList.toggle('gone', !!(document.fullscreenElement || document.webkitFullscreenElement));
@@ -323,7 +392,7 @@
     // main() has returned: the game is set up and its first frame is next.
     postRun: [function () {
       if (moreToCome) loadRest(Module);
-      setTimeout(function () { if (failed) return; overlay.classList.add('gone'); canvas.focus(); resize(); }, 200);
+      setTimeout(function () { if (failed) return; askScreen(function () { overlay.classList.add('gone'); canvas.focus(); resize(); }); }, 200);
     }],
     print: function (text) { console.log(text); },
     printErr: function (text) { note(text); console.error(text); if (/^WebGPU( error|:)/.test(text)) offerDetails(); },

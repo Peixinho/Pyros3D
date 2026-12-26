@@ -539,11 +539,18 @@ end
 		return false;
 	});
 	lua.set_function("setFullscreen", [this](bool on) {
+#if defined(__EMSCRIPTEN__)
+		// (the page's to do - player-shell.js: SDL's own would put the canvas alone there, its way)
+		return EM_ASM_INT({ return globalThis.pyrosFullscreen ? (globalThis.pyrosFullscreen(!!$0) ? 1 : 0) : 0; }, on ? 1 : 0) != 0;
+#endif
 		// (from a mode of its own - setFullscreenMode - to the desktop's: out first, so the display is put back)
 		if (on && (SDL_GetWindowFlags(GetSDLWindow()) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN) SDL_SetWindowFullscreen(GetSDLWindow(), 0);
 		return SDL_SetWindowFullscreen(GetSDLWindow(), on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) == 0;
 	});
 	lua.set_function("isFullscreen", [this]() {
+#if defined(__EMSCRIPTEN__)
+		return EM_ASM_INT({ return document.fullscreenElement || document.webkitFullscreenElement ? 1 : 0; }) != 0;
+#endif
 		return (SDL_GetWindowFlags(GetSDLWindow()) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
 	});
 	// setVSync(on): frames shown on the display's refresh (on), or as fast as they are made (off - whole frames
@@ -618,6 +625,10 @@ end
 		if (SDL_SetWindowDisplayMode(win, &got) != 0) return false;
 		return SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN) == 0;
 	});
+#if defined(__EMSCRIPTEN__)
+	// (a page's canvas is the page's size: no mode of the display, no window's size to choose)
+	lua["setFullscreenMode"] = sol::lua_nil; lua["setWindowSize"] = sol::lua_nil;
+#endif
 	// setTextureQuality(level): 0 the maps whole, 1 half each way, 2 a quarter each way - a machine short of video
 	// memory. What is loaded from then on (SceneRenderer::SetTextureMipSkip).
 	lua.set_function("setTextureQuality", [](const int level) { SceneRenderer::SetTextureMipSkip((uint32)std::max(0, std::min(4, level))); });
@@ -1657,6 +1668,7 @@ void PyrosPlayer::Update()
 		}
 	}
 
+#if !defined(__EMSCRIPTEN__)     // (a page's screen is the page's to give - player-shell.js; asked of SDL, it came with the next key whatever the player had chosen)
 	// Alt+Enter or F11: the whole screen, and back. On the press, not while held.
 	{
 		static bool wasDown = false;
@@ -1680,6 +1692,7 @@ void PyrosPlayer::Update()
 			SDL_SetWindowFullscreen(GetSDLWindow(), SDL_WINDOW_FULLSCREEN_DESKTOP);
 		}
 	}
+#endif
 
 	// At the top of the frame, before anything renders - see OnResize().
 	{
