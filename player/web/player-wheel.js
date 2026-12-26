@@ -52,16 +52,32 @@
     if (n === 4 && v > 3) w.hatEight = true;
     return n === 4 && !w.hatEight ? [1, 2, 4, 8][v] : [1, 3, 2, 6, 4, 12, 8, 9][v];
   }
+  // (what was pressed lately, for the report that a player can copy: "the arrows do not work" - what did the wheel send?)
+  const pressed = [];
+  const press = (text) => { pressed.push((performance.now() / 1000).toFixed(1) + ' s ' + text); if (pressed.length > 60) pressed.shift(); };
+  let hidMs = 0;
   function report(w, device, e) {
     const fields = device.pyrosFields[e.reportId];
     if (!fields || !fields.length) return;
+    const t0 = performance.now();
+    // (up to a thousand of these a second: a button only where its byte is another than it was)
+    const was = device.pyrosWas || (device.pyrosWas = {}), last = was[e.reportId], bytes = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
     for (const f of fields) {
+      if (f.button !== undefined && f.size === 1) {
+        const k = f.at >> 3, now = bytes[k];
+        if (last && last[k] === now) continue;
+        const down = now >> (f.at & 7) & 1;
+        if (w.buttons[f.button] !== down) { w.buttons[f.button] = down; press('button ' + f.button + (down ? ' down' : ' up')); }
+        continue;
+      }
       const v = bits(e.data, f.at, f.size, f.min < 0);
       if (f.button !== undefined) w.buttons[f.button] = v !== 0 ? 1 : 0;
-      else if (f.hat) w.hat = hatBits(w, f, v);
+      else if (f.hat) { if (w.hatRaw !== v) { w.hatRaw = v; press('D-pad ' + v); } w.hat = hatBits(w, f, v); }
       else if (f.axis !== undefined && f.max > f.min) w.axes[f.axis] = Math.max(-1, Math.min(1, (v - f.min) / (f.max - f.min) * 2 - 1));
     }
+    was[e.reportId] = bytes.slice();
     w.ready = true;
+    hidMs += performance.now() - t0;
   }
 
   // ---- force. A driver: { name, start(), push(level -1..1), stop() }, each giving a promise. The force is told to last a second
@@ -140,13 +156,16 @@
         if (!r) continue;
         const send = function (bytes) { const b = new Uint8Array(sizeOf(r)); b.set(bytes); return d.sendReport(1, b); };
         const CONSTANT = 1;
+        if (!store('pyros.ffb.simagic')) store('pyros.ffb.simagic', store('pyros.ffb.limit') ? 'as it was' : 'turned');
+        const side = store('pyros.ffb.simagic') === 'as it was' ? 1 : -1;
         return {
           name: "SIMAGIC's own commands",
           start: async function () {
             await send([0x01, CONSTANT, 0x01, LASTS & 255, LASTS >> 8, 0, 0, 0, 0, 0xFF, 0xFF, 0x04, 0x3F]);
             await this.push(0); await this.again();
           },
-          push: function (level) { const m = Math.round(level * 10000) & 0xFFFF; return send([0x05, CONSTANT, m & 255, m >> 8]); },
+          // (its + is the other way from Windows'. Who set the game's FFB direction before this was known keeps it as it was)
+          push: function (level) { const m = Math.round(level * side * 10000) & 0xFFFF; return send([0x05, CONSTANT, m & 255, m >> 8]); },
           again: () => send([0x0A, CONSTANT, 0x01, 0x01, 0x00]),
           stop: () => send([0x0A, CONSTANT, 0x03, 0x00, 0x00])
         };
@@ -161,22 +180,25 @@
   // One command at a time, the newest level: a wheel slower than the game's frames is not sent a queue
   function pump(w) {
     const d = w.driver;
-    if (!d || w.busy) return;
+    if (!d) return;
+    if (w.busy) { w.missed = true; return; }      // (a level asked for meanwhile: sent as soon as this one is through)
+    w.missed = false;
     const now = performance.now();
     let work = null;
     if (w.wanted !== null) {
       if (!w.on) { w.on = true; w.since = now; w.againAt = now; w.sent = 0; work = () => d.start(); }
-      else if (now - w.againAt > LASTS * 0.4) { w.againAt = now; work = () => d.again(); }
       else {
         // (comes in over its first second, and never at a jump of the whole range)
         const target = w.wanted * limit() * Math.min(1, (now - w.since) / 1000), step = 0.35;
         const v = Math.max(w.sent - step, Math.min(w.sent + step, target));
         if (Math.abs(v - w.sent) > 0.0005) work = () => d.push(v).then(() => { w.sent = v; });
+        // (asked again before it ends, with the level and not in its place)
+        if (now - w.againAt > LASTS * 0.4) { w.againAt = now; const level = work; work = () => (level ? level() : Promise.resolve()).then(() => d.again()); }
       }
     } else if (w.on) { w.on = false; w.sent = 0; work = () => d.push(0).then(() => d.stop()); }
     if (!work) return;
     w.busy = true;
-    work().then(() => { w.busy = false; w.failed = 0; if (w.wanted === null && w.on) pump(w); }, (e) => { w.busy = false; w.on = false; trouble(w, e); });
+    work().then(() => { w.busy = false; w.failed = 0; if (w.missed || w.wanted === null && w.on) pump(w); }, (e) => { w.busy = false; w.on = false; trouble(w, e); });
   }
   function rest(w) { w.wanted = null; pump(w); }
   // (the game stopped asking - a frame that never comes, a tab out of sight: nothing pushes)
@@ -225,6 +247,30 @@
   }
   window.addEventListener('gamepadconnected', look); window.addEventListener('gamepaddisconnected', look); document.addEventListener('fullscreenchange', look);
 
+  // ---- frames that came late, for the same report: how long, how much of it was the game's own work, the wheel's reports, the
+  // browser's (a long task that was not the frame), and what the memory did
+  const late = [], usual = [];
+  let frames = 0, before = 0, sum = 0, tasks = [];
+  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) { tasks.push([e.startTime, e.duration]); if (tasks.length > 40) tasks.shift(); } }).observe({ entryTypes: ['longtask'] }); } catch (e) {}
+  const raf = window.requestAnimationFrame && window.requestAnimationFrame.bind(window);
+  if (raf) window.requestAnimationFrame = (f) => raf(function (t) {
+    const a = performance.now(), gap = before ? a - before : 0, read = hidMs;
+    hidMs = 0;
+    f(t);
+    const work = performance.now() - a;
+    if (gap > 0 && gap < 2000) {
+      frames++; sum += gap; usual.push(gap); if (usual.length > 240) usual.shift();
+      const mean = usual.reduce((x, y) => x + y, 0) / usual.length;
+      if (frames > 300 && gap > mean * 1.7 && gap > mean + 6) {
+        const long = tasks.filter((k) => k[0] + k[1] > before && k[0] < a).reduce((n, k) => Math.max(n, k[1]), 0);
+        late.push((a / 1000).toFixed(1) + ' s: ' + gap.toFixed(0) + ' ms (usual ' + mean.toFixed(1) + '), the frame before worked ' + lastWork.toFixed(0) + ', wheel ' + read.toFixed(1) + ', longest task ' + long.toFixed(0) + (performance.memory ? ', script memory ' + (performance.memory.usedJSHeapSize / 1048576).toFixed(0) + ' MB' : ''));
+        if (late.length > 80) late.shift();
+      }
+    }
+    lastWork = work; before = a;
+  });
+  let lastWork = 0;
+
   let box = null;
   const el = (tag, style, text) => { const e = document.createElement(tag); e.style.cssText = style; if (text) e.textContent = text; return e; };
   const make = function (text, act, big) { const b = el('button', 'cursor:pointer;margin:10px 10px 0 0;border-radius:8px;border:1px solid #fff6;color:#fff;font:' + (big ? '600 19px' : '15px') + ' system-ui;padding:' + (big ? '13px 26px' : '8px 14px') + ';background:' + (big ? '#c8281e' : '#333'), text); b.addEventListener('click', () => act(b)); return b; };
@@ -243,7 +289,7 @@
       box.append(el('div', '', 'All of its buttons and its force feedback. The browser asks which device: choose the wheel base - if it is there twice, choose both (Ctrl and click).'));
       box.append(make('Connect wheel', connect, true));
     } else {
-      box.append(el('div', '', w.name + ': ' + w.buttons.length + ' buttons' + (w.hats ? ', a D-pad' : '') + '. ' + (w.driver ? 'Force feedback by ' + w.driver.name + '.' : 'Its force commands are not known yet - copy the details and send them.') + (w.said ? ' (' + w.said + ')' : '')));
+      box.append(el('div', '', w.name + ': ' + w.buttons.length + ' buttons' + (w.hats ? ', a D-pad' : '') + '. ' + (w.driver ? 'Force feedback by ' + w.driver.name + '.' : 'Its force commands are not known yet - copy the report and send it.') + (w.said ? ' (' + w.said + ')' : '')));
       if (w.driver) {
         const row = el('div', 'margin-top:14px'), value = el('b', '', '');
         const s = el('input', 'width:100%;margin-top:6px'); s.type = 'range'; s.min = 5; s.max = 100; s.step = 5; s.value = Math.round(limit() * 100);
@@ -252,7 +298,15 @@
         row.append('The most of the wheel\'s strength the game may use: ', value, s, el('div', 'color:#aaa;font-size:13px', 'Start low, hands on the wheel, and raise it a little at a time. The game\'s own FFB strength works within this.'));
         box.append(row, make('Try it: gently right, then left', (b) => tryIt(w, b)));
       }
-      box.append(make('Copy details', function (b) { const t = details(); navigator.clipboard.writeText(t).then(() => { b.textContent = 'Copied'; }, () => { const a = el('textarea', 'width:100%;height:30vh', ''); a.value = t; box.append(a); a.select(); }); }));
+      const live = el('div', 'margin-top:14px;color:#9cf;min-height:1.5em', '');
+      const show = function () {
+        if (!live.isConnected) return;
+        const on = w.buttons.map((x, i) => x ? i : -1).filter((i) => i >= 0);
+        live.textContent = 'Pressed now: ' + (on.length ? 'button ' + on.join(', ') : '-') + '   D-pad: ' + (w.hat ? ['up', 'right', 'down', 'left'].filter((x, i) => w.hat >> i & 1).join(' ') : '-') + ' (' + w.hatRaw + ')';
+        setTimeout(show, 50);
+      };
+      box.append(live); show();
+      box.append(make('Copy report', function (b) { const t = details(); navigator.clipboard.writeText(t).then(() => { b.textContent = 'Copied'; }, () => { const a = el('textarea', 'width:100%;height:30vh', ''); a.value = t; box.append(a); a.select(); }); }));
       box.append(make('Another device', connect));
     }
     box.append(make('Close', function () { box.remove(); box = null; const c = document.getElementById('canvas'); if (c) c.focus(); }));
@@ -282,6 +336,8 @@
 
   function details() {
     const lines = [navigator.userAgent, ''];
+    lines.push('Frames: ' + frames + ', ' + (frames ? (sum / frames).toFixed(1) : '-') + ' ms each; late: ' + late.length, ...late, '', 'Pressed lately:', ...pressed, '');
+    for (const k in localStorage) if (/controls[.]json$/.test(k)) { try { const c = JSON.parse(store(k)); lines.push('Bound: ' + ['menuUp', 'menuDown', 'menuLeft', 'menuRight', 'menuSelect', 'menuBack'].map((n) => n + ' ' + (c[n] ? c[n].button + ' of ' + c[n].name + ' ' + c[n].guid : '-')).join('; '), 'Steering: ' + JSON.stringify(c.steer), ''); } catch (e) {} }
     const walk = function (c, deep) {
       const pad = '  '.repeat(deep);
       lines.push(pad + 'collection page ' + hex(c.usagePage, 4) + ' usage ' + hex(c.usage));
