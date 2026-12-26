@@ -98,6 +98,10 @@ namespace PyrosGamepad {
 	inline bool HandleEvent(const SDL_Event &e, Pressed pressed, Released released, Moved moved)
 	{
 		Slots &s = State();
+#ifdef __EMSCRIPTEN__
+		// (fed by PyrosJoystick::WebPump, from the same reading as the joysticks)
+		if (e.type >= SDL_CONTROLLERAXISMOTION && e.type <= SDL_CONTROLLERDEVICEREMAPPED) return true;
+#endif
 		switch (e.type)
 		{
 		case SDL_CONTROLLERDEVICEADDED:
@@ -213,7 +217,7 @@ namespace PyrosGamepad {
 // far - a gamepad's triggers are such buttons, and no brake could be bound to one - and it knows no hats, which a browser
 // gives as one axis with a value a direction. Laid out as the desktop has them: the axes, then a standard pad's two
 // triggers as axes at rest at -1; a hat axis as a hat.
-// (out: a device - there or not, axes, buttons, hats, 16 axes, 64 buttons, the hat's bits: 85 floats)
+// (out: a device - there or not (2: a gamepad in the standard layout), axes, buttons, hats, 16 axes, 64 buttons, the hat's bits: 85 floats)
 EM_JS(int, PyrosWebPads, (float* out), {
 	const list = navigator.getGamepads ? navigator.getGamepads() : [];
 	const hatOf = (globalThis.pyrosHatAxis = globalThis.pyrosHatAxis || {});
@@ -238,17 +242,18 @@ EM_JS(int, PyrosWebPads, (float* out), {
 			const k = Math.round((g.axes[hat] + 1) * 3.5) % 8;      // (0 up, 1 up and right, 2 right ... 7 up and left)
 			HEAPF32[at + 84] = [1, 3, 2, 6, 4, 12, 8, 9][k];
 		}
-		HEAPF32[at] = 1; HEAPF32[at + 1] = count; HEAPF32[at + 2] = buttons; HEAPF32[at + 3] = hat !== undefined ? 1 : 0;
+		HEAPF32[at] = std ? 2 : 1; HEAPF32[at + 1] = count; HEAPF32[at + 2] = buttons; HEAPF32[at + 3] = hat !== undefined ? 1 : 0;
 	}
 	return n;
 });
+// (no backslash in here: the macro that carries this text away drops them)
 // (its name without what the browser adds to it; and what it is, by its maker's and its own numbers)
 EM_JS(char*, PyrosWebPadName, (int i, int id), {
 	const g = navigator.getGamepads()[i];
 	if (!g) return stringToNewUTF8('');
 	const m = /Vendor: *([0-9a-f]{4}).*Product: *([0-9a-f]{4})/i.exec(g.id) || /^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(g.id);
 	if (id) return stringToNewUTF8(m ? 'web-' + m[1] + '-' + m[2] : 'web-' + g.id);
-	let name = g.id.replace(/ *\((STANDARD GAMEPAD *)?(Vendor: .*)?\)$/i, '').replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i, '').trim() || 'Gamepad';
+	let name = g.id.replace(/ *[(](STANDARD GAMEPAD *)?(Vendor: .*)?[)]$/i, '').replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i, '').trim() || 'Gamepad';
 	if (g.mapping === 'standard' && !/controller|gamepad|xbox|dualsense|dualshock/i.test(name)) name += ' gamepad';
 	return stringToNewUTF8(name);
 });
@@ -499,10 +504,13 @@ namespace PyrosJoystick {
 	}
 
 #ifdef __EMSCRIPTEN__
+	// (what a window manager alone may tell the input)
+	struct PadFeed : public p3d::InputManager { using p3d::InputManager::JoypadButtonPressed; using p3d::InputManager::JoypadButtonReleased; using p3d::InputManager::JoypadMove; };
 	inline void WebPump()
 	{
 		static float now[8 * 85];
-		static bool there[8] = {};
+		static bool there[8] = {}, held[8][17] = {};
+		static float moved[8][6] = {};
 		PyrosWebPads(now);
 		float low = 0.f, high = 0.f;
 		for (int i = 0; i < 8; i++)
@@ -514,12 +522,30 @@ namespace PyrosJoystick {
 				there[i] = on;
 				char* name = PyrosWebPadName(i, 0); char* id = PyrosWebPadName(i, 1);
 				p3d::InputManager::SetJoystickConnected((p3d::uint32)i, on, on ? name : "", on ? id : "", (p3d::uint32)d[1], (p3d::uint32)d[2], (p3d::uint32)d[3], false);
+				p3d::InputManager::SetJoypadConnected((p3d::uint32)i, d[0] > 1.5f, d[0] > 1.5f ? name : "");
+				for (int k = 0; k < 17; k++) held[i][k] = false;
+				for (int k = 0; k < 6; k++) moved[i][k] = 0.f;
 				if (on) echo(std::string("[input] joystick ") + std::to_string(i) + ": '" + name + "' " + std::to_string((int)d[1]) + " axes, " + std::to_string((int)d[2]) + " buttons, " + std::to_string((int)d[3]) + " hats, " + id);
 				free(name); free(id);
 			}
 			if (!on) continue;
 			for (int a = 0; a < (int)d[1]; a++) p3d::InputManager::SetJoystickAxis((p3d::uint32)i, (p3d::uint32)a, d[4 + a]);
 			for (int b = 0; b < (int)d[2]; b++) p3d::InputManager::SetJoystickButton((p3d::uint32)i, (p3d::uint32)b, d[20 + b] > 0.5f);
+			// (and as a pad of the one layout - GamepadButton, GamepadAxis - a browser's standard one put into SDL's order)
+			if (d[0] > 1.5f)
+			{
+				static const int button[17] = { 0, 1, 2, 3, 9, 10, -1, -1, 4, 6, 7, 8, 11, 12, 13, 14, 5 };
+				for (int b = 0; b < 17 && b < (int)d[2]; b++)
+				{
+					const bool down = d[20 + b] > 0.5f;
+					if (button[b] < 0 || down == held[i][b]) continue;
+					held[i][b] = down;
+					if (down) PadFeed::JoypadButtonPressed((p3d::uint32)i, (p3d::uint32)button[b]); else PadFeed::JoypadButtonReleased((p3d::uint32)i, (p3d::uint32)button[b]);
+				}
+				const int n = (int)d[1];
+				const float axis[6] = { d[4], -d[5], d[6], -d[7], n >= 2 ? (d[4 + n - 2] + 1.f) * 0.5f : 0.f, n >= 1 ? (d[4 + n - 1] + 1.f) * 0.5f : 0.f };
+				for (int a = 0; a < 6; a++) if (axis[a] != moved[i][a]) { moved[i][a] = axis[a]; PadFeed::JoypadMove((p3d::uint32)i, (p3d::uint32)a, axis[a]); }
+			}
 			if (d[3] > 0.f) p3d::InputManager::SetJoystickHat((p3d::uint32)i, 0, (p3d::uint32)d[84]);
 		}
 		for (int i = 0; i < 8; i++) { low = std::max(low, p3d::InputManager::GetJoypadRumble((p3d::uint32)i, false)); high = std::max(high, p3d::InputManager::GetJoypadRumble((p3d::uint32)i, true)); }
