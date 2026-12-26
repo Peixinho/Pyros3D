@@ -217,17 +217,33 @@ namespace PyrosGamepad {
 // far - a gamepad's triggers are such buttons, and no brake could be bound to one - and it knows no hats, which a browser
 // gives as one axis with a value a direction. Laid out as the desktop has them: the axes, then a standard pad's two
 // triggers as axes at rest at -1; a hat axis as a hat.
-// (out: a device - there or not (2: a gamepad in the standard layout), axes, buttons, hats, 16 axes, 64 buttons, the hat's bits: 85 floats)
+// (out: a device - there or not (2: a gamepad in the standard layout), axes, buttons, hats, 16 axes, 128 buttons, the hat's
+// bits, whether it can be pushed: 150 floats. A wheel that the page talks to itself - player-wheel.js, pyrosHid: read from there)
 EM_JS(int, PyrosWebPads, (float* out), {
 	const list = navigator.getGamepads ? navigator.getGamepads() : [];
 	const hatOf = (globalThis.pyrosHatAxis = globalThis.pyrosHatAxis || {});
+	const hid = globalThis.pyrosHid;
+	const slots = (globalThis.pyrosHidSlot = globalThis.pyrosHidSlot || [null, null, null, null, null, null, null, null]);
+	const fromHid = function (at, w) {
+		const axes = Math.min(16, w.axes.length);
+		const buttons = Math.min(128, w.buttons.length);
+		for (let a = 0; a < axes; a++) HEAPF32[at + 4 + a] = w.axes[a];
+		for (let b = 0; b < buttons; b++) HEAPF32[at + 20 + b] = w.buttons[b];
+		HEAPF32[at + 148] = w.hat; HEAPF32[at + 149] = w.driver ? 1 : 0;
+		HEAPF32[at] = 1; HEAPF32[at + 1] = axes; HEAPF32[at + 2] = buttons; HEAPF32[at + 3] = w.hats;
+	};
+	slots.fill(null);
 	let n = 0;
 	for (let i = 0; i < 8; i++) {
-		const at = (out >> 2) + i * 85;
-		HEAPF32.fill(0, at, at + 85);
+		const at = (out >> 2) + i * 150;
+		HEAPF32.fill(0, at, at + 150);
+		slots[i] = null;
 		const g = list[i];
 		if (!g || !g.connected) continue;
 		n++;
+		const ids = /Vendor: *([0-9a-f]{4}).*Product: *([0-9a-f]{4})/i.exec(g.id) || /^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(g.id);
+		const own = hid && ids && g.mapping !== 'standard' ? hid.read(parseInt(ids[1], 16), parseInt(ids[2], 16)) : null;
+		if (own && !slots.includes(own)) { fromHid(at, own); slots[i] = own; continue; }
 		const std = g.mapping === 'standard';
 		const axes = Math.min(g.axes.length, std ? 14 : 16);
 		// (the hat's axis: at rest it reads past 1 either way, which no other axis does - or, before it was ever touched and
@@ -255,19 +271,31 @@ EM_JS(int, PyrosWebPads, (float* out), {
 		for (let a = 0; a < axes; a++) HEAPF32[at + 4 + a] = a === hat ? 0 : Math.max(-1, Math.min(1, g.axes[a]));
 		let count = axes;
 		if (std) for (const b of [6, 7]) if (g.buttons[b]) HEAPF32[at + 4 + count++] = g.buttons[b].value * 2 - 1;
-		const buttons = Math.min(g.buttons.length, 64);
+		const buttons = Math.min(g.buttons.length, 128);
 		for (let b = 0; b < buttons; b++) HEAPF32[at + 20 + b] = g.buttons[b].pressed || g.buttons[b].value > 0.5 ? 1 : 0;
 		if (hat !== undefined && Math.abs(g.axes[hat]) <= 1.05 && Math.abs((g.axes[hat] + 1) * 3.5 - Math.round((g.axes[hat] + 1) * 3.5)) < 0.1) {     // (0 is between two directions: none)
 			const k = Math.round((g.axes[hat] + 1) * 3.5) % 8;      // (0 up, 1 up and right, 2 right ... 7 up and left)
-			HEAPF32[at + 84] = [1, 3, 2, 6, 4, 12, 8, 9][k];
+			HEAPF32[at + 148] = [1, 3, 2, 6, 4, 12, 8, 9][k];
 		}
 		HEAPF32[at] = std ? 2 : 1; HEAPF32[at + 1] = count; HEAPF32[at + 2] = buttons; HEAPF32[at + 3] = hat !== undefined ? 1 : 0;
 	}
+	// (a wheel talked to that the Gamepad API does not show - it waits for a button's press: in the first place free)
+	if (hid) for (const w of hid.ready()) {
+		if (slots.includes(w)) continue;
+		for (let i = 0; i < 8; i++) if (!slots[i] && !(list[i] && list[i].connected)) { slots[i] = w; fromHid((out >> 2) + i * 150, w); n++; break; }
+	}
 	return n;
+});
+EM_JS(void, PyrosWebForce, (int i, float level), {
+	const w = globalThis.pyrosHidSlot && globalThis.pyrosHidSlot[i];
+	if (w) globalThis.pyrosHid.force(w, level);
 });
 // (no backslash in here: the macro that carries this text away drops them)
 // (its name without what the browser adds to it; and what it is, by its maker's and its own numbers)
 EM_JS(char*, PyrosWebPadName, (int i, int id), {
+	const own = globalThis.pyrosHidSlot && globalThis.pyrosHidSlot[i];
+	const h = function (v) { return v.toString(16).padStart(4, '0'); };
+	if (own) return stringToNewUTF8(id ? 'web-' + h(own.vendor) + '-' + h(own.product) : own.name);
 	const g = navigator.getGamepads()[i];
 	if (!g) return stringToNewUTF8('');
 	const m = /Vendor: *([0-9a-f]{4}).*Product: *([0-9a-f]{4})/i.exec(g.id) || /^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(g.id);
@@ -527,22 +555,23 @@ namespace PyrosJoystick {
 	struct PadFeed : public p3d::InputManager { using p3d::InputManager::JoypadButtonPressed; using p3d::InputManager::JoypadButtonReleased; using p3d::InputManager::JoypadMove; };
 	inline void WebPump()
 	{
-		static float now[8 * 85];
+		static float now[8 * 150];
 		static bool there[8] = {}, held[8][17] = {};
-		static int hats[8] = {};
+		static int told[8] = {};
 		static float moved[8][6] = {};
 		PyrosWebPads(now);
 		float low = 0.f, high = 0.f;
 		for (int i = 0; i < 8; i++)
 		{
-			const float* d = now + i * 85;
+			const float* d = now + i * 150;
 			const bool on = d[0] > 0.f;
-			// (a hat found since it came - it was not known by its rest: the device told of again, with it)
-			if (on != there[i] || (on && (int)d[3] != hats[i]))
+			// (more known of it since it came - its hat, all its buttons, its force: the device told of again)
+			const int now1 = on ? (int)d[1] + (int)d[2] * 32 + (int)d[3] * 8192 + (int)d[149] * 65536 : 0;
+			if (on != there[i] || now1 != told[i])
 			{
-				there[i] = on; hats[i] = (int)d[3];
+				there[i] = on; told[i] = now1;
 				char* name = PyrosWebPadName(i, 0); char* id = PyrosWebPadName(i, 1);
-				p3d::InputManager::SetJoystickConnected((p3d::uint32)i, on, on ? name : "", on ? id : "", (p3d::uint32)d[1], (p3d::uint32)d[2], (p3d::uint32)d[3], false);
+				p3d::InputManager::SetJoystickConnected((p3d::uint32)i, on, on ? name : "", on ? id : "", (p3d::uint32)d[1], (p3d::uint32)d[2], (p3d::uint32)d[3], d[149] > 0.f);
 				p3d::InputManager::SetJoypadConnected((p3d::uint32)i, d[0] > 1.5f, d[0] > 1.5f ? name : "");
 				for (int k = 0; k < 17; k++) held[i][k] = false;
 				for (int k = 0; k < 6; k++) moved[i][k] = 0.f;
@@ -567,7 +596,8 @@ namespace PyrosJoystick {
 				const float axis[6] = { d[4], -d[5], d[6], -d[7], n >= 2 ? (d[4 + n - 2] + 1.f) * 0.5f : 0.f, n >= 1 ? (d[4 + n - 1] + 1.f) * 0.5f : 0.f };
 				for (int a = 0; a < 6; a++) if (axis[a] != moved[i][a]) { moved[i][a] = axis[a]; PadFeed::JoypadMove((p3d::uint32)i, (p3d::uint32)a, axis[a]); }
 			}
-			if (d[3] > 0.f) p3d::InputManager::SetJoystickHat((p3d::uint32)i, 0, (p3d::uint32)d[84]);
+			if (d[3] > 0.f) p3d::InputManager::SetJoystickHat((p3d::uint32)i, 0, (p3d::uint32)d[148]);
+			if (d[149] > 0.f) PyrosWebForce(i, p3d::InputManager::GetJoystickForce((p3d::uint32)i));
 		}
 		for (int i = 0; i < 8; i++) { low = std::max(low, p3d::InputManager::GetJoypadRumble((p3d::uint32)i, false)); high = std::max(high, p3d::InputManager::GetJoypadRumble((p3d::uint32)i, true)); }
 		PyrosWebRumble(low, high);
