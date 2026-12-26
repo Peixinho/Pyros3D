@@ -289,6 +289,29 @@
   // One request for the list, one for the bytes, with the bar following the
   // second: on a phone's connection a game's worth of small files is a game's
   // worth of round trips.
+  let coverBox = null;
+  function cover(FS, title, image) {
+    uncover();
+    coverBox = document.createElement('div');
+    coverBox.style.cssText = 'position:fixed;inset:0;z-index:4;background:#000 center/cover no-repeat;color:#fff;font:600 34px system-ui,sans-serif';
+    if (image) try {
+      coverBox.url = URL.createObjectURL(new Blob([FS.readFile(image)]));
+      coverBox.style.backgroundImage = 'linear-gradient(#0004,#0004),url(' + coverBox.url + ')';
+    } catch (e) {}
+    const t = document.createElement('div');
+    t.style.cssText = 'position:absolute;left:5vw;bottom:9vh;text-shadow:0 1px 6px #000';
+    t.textContent = title || 'Loading…';
+    const u = document.createElement('div');
+    u.style.cssText = 'position:absolute;left:5vw;bottom:6vh;font:16px system-ui,sans-serif;text-shadow:0 1px 4px #000';
+    u.textContent = title ? 'Loading…' : '';
+    coverBox.append(t, u);
+    document.body.appendChild(coverBox);
+  }
+  function uncover() {
+    if (!coverBox) return;
+    if (coverBox.url) URL.revokeObjectURL(coverBox.url);
+    coverBox.remove(); coverBox = null;
+  }
   async function loadGame(Module) {
     // (a game that keeps itself up to date: player-updates.js)
     if (globalThis.PyrosUpdates) {
@@ -301,8 +324,25 @@
         await PyrosUpdates.start();
         note('the game, version ' + PyrosUpdates.version());
         PyrosUpdates.tidy().catch(function (e) { note('tidy: ' + e.message); });
-        globalThis.pyrosSceneReady = function (scene) {
+        const filesReady = function (scene) {
           return PyrosUpdates.sceneReady(scene, function () { overlay.classList.remove('gone'); }, function () { status('Starting…', 1); setTimeout(function () { if (!failed) overlay.classList.add('gone'); canvas.focus(); }, 400); }, fail);
+        };
+        // (then the page's own loading screen, on the display before the load begins: the page is still while it runs, and
+        // what was there stayed - a menu that took no key. The game's picture and name for it, if it has them)
+        let covered = null, shown = false;
+        globalThis.pyrosSceneReady = function (scene, title, image) {
+          if (covered !== scene) {
+            covered = scene; shown = false;
+            cover(Module.FS, title, image);
+            requestAnimationFrame(function () { requestAnimationFrame(function () { shown = true; }); });
+          }
+          // (its files still coming: their own bar over it)
+          if (!filesReady(scene)) return false;
+          if (!shown) return false;
+          covered = null;
+          // (this frame is the load; two more and the new scene is on the canvas)
+          requestAnimationFrame(function () { requestAnimationFrame(function () { requestAnimationFrame(uncover); }); });
+          return true;
         };
         status('Starting…', 1);
         return;

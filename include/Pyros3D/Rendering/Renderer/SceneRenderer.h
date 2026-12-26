@@ -384,6 +384,9 @@ namespace p3d {
 		// Texture quality, for a machine short of video memory: a material's maps made with their first levels left
 		// out (0: whole; 1: half each way, a quarter of the memory; 2: a quarter each way) - never under 256 texels on
 		// the long side. The maps made from then on: those on the card already stay as they are till loaded again.
+		// (ms of a frame that making the materials' textures may take, past which they are drawn with stand-ins: 4 - more while
+		// a loading screen is over the game, for all of them to be there as it goes)
+		static f64 &TextureBudget();
 		static void SetTextureMipSkip(const uint32 levels);
 		static uint32 GetTextureMipSkip();
 

@@ -851,6 +851,8 @@ void PyrosPlayer::OpenLoadingScreen()
 #ifdef EMSCRIPTEN
 	// (a page shows nothing until the code running returns to the browser, which a load does not
 	// do before it ends: frames drawn in it would only be load time. The page has its own bar.)
+	// (and none held past the load: told there was one, a game hid the curtain of its own and its set-up was seen)
+	LoadingScreen::Held() = false;
 	return;
 #endif
 	std::string text, at;
@@ -1605,7 +1607,9 @@ void PyrosPlayer::ApplyPendingSceneLoadIfAny()
 #if defined(__EMSCRIPTEN__)
 	// (a page that brings a scene's own files as it is first started - player/web/player-updates.js: asked each frame until
 	// they are there)
-	if (!EM_ASM_INT({ return globalThis.pyrosSceneReady ? (globalThis.pyrosSceneReady(UTF8ToString($0)) ? 1 : 0) : 1; }, rel.c_str())) return;
+	if (!EM_ASM_INT({ return globalThis.pyrosSceneReady ? (globalThis.pyrosSceneReady(UTF8ToString($0), UTF8ToString($1), UTF8ToString($2)) ? 1 : 0) : 1; }, rel.c_str(),
+		LoadingScreen::HasNextLook() ? LoadingScreen::NextTitle().c_str() : "",
+		LoadingScreen::HasNextLook() && !LoadingScreen::NextImage().empty() ? ResolvePath(LoadingScreen::NextImage()).c_str() : "")) return;
 #endif
 	pendingLoadSceneName.clear();
 

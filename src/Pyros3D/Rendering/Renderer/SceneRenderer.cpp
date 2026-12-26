@@ -1413,7 +1413,7 @@ namespace p3d {
 		if (g.texture && g.revision == source->GetCpuRevision()) return g.texture;
 		// A frame's budget for making textures: a material's map past it is made on a later frame, the fallback drawn
 		// meanwhile. (Landing in a town, 156 maps were made in one frame: 2.4 s with the game stood still.)
-		static const f64 budgetMs = getenv("PYROS_TEXTURE_BUDGET_MS") ? atof(getenv("PYROS_TEXTURE_BUDGET_MS")) : 4.0;
+		const f64 budgetMs = TextureBudget();
 		// (what is drawn till it is made: its average colour - white flashed every surface of a town. A map read as stored -
 		// a normal map, a custom surface's, which decodes its colours itself - its average as stored: a normal map about flat)
 		auto standIn = [&]() -> gfx::Texture {
@@ -5814,7 +5814,7 @@ namespace p3d {
 			if (it.visible && md.group && md.cm && md.pipeline) md.group = CustomGroupFor(md.cm, md.surface, md.pipeline);
 			// (made with a fallback for a map that was past the frame's budget: made again, while there is budget, until it has them all)
 			// (a caster out of sight too - its cut picture is its shadow's: a shadow-only tree card with the white stand-in cast a square)
-			if ((it.visible || it.caster) && md.texturesPending && md.gm && textureMsThisFrame < 4.0)
+			if ((it.visible || it.caster) && md.texturesPending && md.gm && textureMsThisFrame < std::max(4.0, TextureBudget()))
 			{
 				md.texturesPending = false;
 				textureDeferred = false;
@@ -6523,6 +6523,11 @@ namespace p3d {
 
 	// Every two-sided mesh of the scene, at every level, worked out ahead (SidedIndices) - under a game's loading curtain,
 	// a few ms a frame - so that no view meets one for the first time while it is played. The number still to do.
+	f64 &SceneRenderer::TextureBudget()
+	{
+		static f64 ms = getenv("PYROS_TEXTURE_BUDGET_MS") ? atof(getenv("PYROS_TEXTURE_BUDGET_MS")) : 4.0;
+		return ms;
+	}
 	size_t SceneRenderer::PrepareMeshes(SceneGraph* scene, const f64 budgetMs)
 	{
 		if (!scene) return 0;

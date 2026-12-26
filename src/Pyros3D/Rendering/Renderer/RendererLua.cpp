@@ -35,6 +35,11 @@ namespace p3d {
 			"setHaze", [](SceneRenderer &r, float density) { r.SetHaze(density); },
 			// (renderer:prepareMeshes(scene, ms): the scene's two-sided meshes worked out ahead, for every view - how many are left)
 			"prepareMeshes", [](SceneRenderer &, SceneGraph* scene, sol::optional<f64> ms) { return (int)SceneRenderer::PrepareMeshes(scene, ms.value_or(4.0)); },
+			// (renderer:pendingDraws(): how many of the last frame's draws were not as they will be - a pipeline or a texture still
+			// being made; 0: all there, a loading screen can go. renderer:setTextureBudget(ms): what of a frame making textures
+			// may take - more under a loading screen; without a number, as it was)
+			"pendingDraws", [](SceneRenderer &r) { return (int)r.PendingDraws(); },
+			"setTextureBudget", [](SceneRenderer &, sol::optional<f64> ms) { static const f64 usual = SceneRenderer::TextureBudget(); SceneRenderer::TextureBudget() = ms.value_or(usual); },
 			// (a game's grass and plants: how far they reach and how many of them, 1 and 1 as authored - a settings menu)
 			"setFoliageQuality", [](SceneRenderer &, float reach, float amount) { FoliageComponent::SetQuality(reach, amount); },
 			// (renderer:pressFoliage(a, b, radius, height, lean): the grass and plants within radius of a..b laid down - kept at

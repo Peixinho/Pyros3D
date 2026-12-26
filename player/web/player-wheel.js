@@ -46,8 +46,14 @@
   }
   // a hat's bits: up 1, right 2, down 4, left 8. Its directions as many as it says (4 or 8) - and 8 where it says 4 and goes on past them
   function hatBits(w, f, raw) {
-    const n = f.max - f.min + 1, v = raw - f.min;
-    if (w.hatRest === undefined && (v < 0 || v >= n)) w.hatRest = v;
+    const n = f.max - f.min + 1, v = raw - f.min, inside = v >= 0 && v < n;
+    // (at rest a D-pad says a number that is no direction. One whose first word is 0, a direction's: that is its rest, and which
+    // number is which direction is anyone's guess - each is a button of its own then, after the wheel's, to be bound as one)
+    if (w.hatRest === undefined && (!inside || v === 0)) { w.hatRest = v; if (inside) { w.hatOwn = w.buttons.length; for (let i = 0; i < 12 && w.buttons.length < 128; i++) w.buttons.push(0); } }
+    if (v !== w.hatLast) { w.hatLast = v; w.hatAt = performance.now(); }
+    // (8: left, on one that says a bit for each way, or at rest on one of eight ways - at rest if it stays)
+    if (w.hatOwn !== undefined && (v > 8 || v === 8 && performance.now() - w.hatAt > 3000)) { for (let i = w.hatOwn; i < w.buttons.length; i++) w.buttons[i] = 0; w.hatRest = v; w.hatOwn = undefined; }      // (it was held as the wheel came)
+    if (w.hatOwn !== undefined) { for (let i = w.hatOwn; i < w.buttons.length; i++) w.buttons[i] = v !== w.hatRest && i - w.hatOwn === v ? 1 : 0; return 0; }
     if (v < 0 || v === w.hatRest || v > 7) return 0;
     if (n === 4 && v > 3) w.hatEight = true;
     return n === 4 && !w.hatEight ? [1, 2, 4, 8][v] : [1, 3, 2, 6, 4, 12, 8, 9][v];
