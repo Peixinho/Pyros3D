@@ -92,6 +92,8 @@ globalThis.PyrosUpdates = (function () {
       let got = 0;
       try {
         const r = await fetch(key);
+        // (its packed copy not there: the plain one)
+        if (r.status === 404 && isPacked(f)) { packed.delete(f.sha); return one(f, count); }
         if (!r.ok) throw new Error(f.path + ': ' + r.status);
         const b = new Uint8Array(size);
         const reader = r.body.getReader();
