@@ -24,6 +24,9 @@
 #include <thread>
 #include <Pyros3D/Core/InputManager/InputManager.h>
 #include <SDL2/SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -205,6 +208,67 @@ namespace PyrosGamepad {
 // constant-force effect is kept running whose level follows
 // InputManager::GetJoystickForce - set by the game each frame, played in Pump().
 //============================================================================
+#ifdef __EMSCRIPTEN__
+// A browser's own devices, read from its Gamepad API and not through SDL: SDL keeps a button's pressed or not and drops how
+// far - a gamepad's triggers are such buttons, and no brake could be bound to one - and it knows no hats, which a browser
+// gives as one axis with a value a direction. Laid out as the desktop has them: the axes, then a standard pad's two
+// triggers as axes at rest at -1; a hat axis as a hat.
+// (out: a device - there or not, axes, buttons, hats, 16 axes, 64 buttons, the hat's bits: 85 floats)
+EM_JS(int, PyrosWebPads, (float* out), {
+	const list = navigator.getGamepads ? navigator.getGamepads() : [];
+	const hatOf = (globalThis.pyrosHatAxis = globalThis.pyrosHatAxis || {});
+	let n = 0;
+	for (let i = 0; i < 8; i++) {
+		const at = (out >> 2) + i * 85;
+		HEAPF32.fill(0, at, at + 85);
+		const g = list[i];
+		if (!g || !g.connected) continue;
+		n++;
+		const std = g.mapping === 'standard';
+		const axes = Math.min(g.axes.length, std ? 14 : 16);
+		// (the hat's axis: at rest it reads past 1, which no other axis does)
+		if (!std) for (let a = 0; a < axes; a++) if (g.axes[a] > 1.05) hatOf[g.id] = a;
+		const hat = std ? undefined : hatOf[g.id];
+		for (let a = 0; a < axes; a++) HEAPF32[at + 4 + a] = a === hat ? 0 : Math.max(-1, Math.min(1, g.axes[a]));
+		let count = axes;
+		if (std) for (const b of [6, 7]) if (g.buttons[b]) HEAPF32[at + 4 + count++] = g.buttons[b].value * 2 - 1;
+		const buttons = Math.min(g.buttons.length, 64);
+		for (let b = 0; b < buttons; b++) HEAPF32[at + 20 + b] = g.buttons[b].pressed || g.buttons[b].value > 0.5 ? 1 : 0;
+		if (hat !== undefined && g.axes[hat] <= 1.05) {
+			const k = Math.round((g.axes[hat] + 1) * 3.5) % 8;      // (0 up, 1 up and right, 2 right ... 7 up and left)
+			HEAPF32[at + 84] = [1, 3, 2, 6, 4, 12, 8, 9][k];
+		}
+		HEAPF32[at] = 1; HEAPF32[at + 1] = count; HEAPF32[at + 2] = buttons; HEAPF32[at + 3] = hat !== undefined ? 1 : 0;
+	}
+	return n;
+});
+// (its name without what the browser adds to it; and what it is, by its maker's and its own numbers)
+EM_JS(char*, PyrosWebPadName, (int i, int id), {
+	const g = navigator.getGamepads()[i];
+	if (!g) return stringToNewUTF8('');
+	const m = /Vendor: *([0-9a-f]{4}).*Product: *([0-9a-f]{4})/i.exec(g.id) || /^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(g.id);
+	if (id) return stringToNewUTF8(m ? 'web-' + m[1] + '-' + m[2] : 'web-' + g.id);
+	let name = g.id.replace(/ *\((STANDARD GAMEPAD *)?(Vendor: .*)?\)$/i, '').replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i, '').trim() || 'Gamepad';
+	if (g.mapping === 'standard' && !/controller|gamepad|xbox|dualsense|dualshock/i.test(name)) name += ' gamepad';
+	return stringToNewUTF8(name);
+});
+EM_JS(void, PyrosWebRumble, (float low, float high), {
+	const now = performance.now();
+	const s = (globalThis.pyrosRumble = globalThis.pyrosRumble || { on: false, at: 0 });
+	const on = low > 0.01 || high > 0.01;
+	if (!on && !s.on) return;
+	if (on && now - s.at < 60) return;
+	s.on = on; s.at = now;
+	for (const g of navigator.getGamepads()) {
+		const v = g && g.vibrationActuator;
+		if (!v || !v.playEffect) continue;
+		// (a tenth of a second and a little, asked for again before it is over: a page that stops leaves nothing shaking)
+		const p = on ? v.playEffect('dual-rumble', { duration: 160, strongMagnitude: Math.min(1, low), weakMagnitude: Math.min(1, high) }) : (v.reset ? v.reset() : null);
+		if (p && p.catch) p.catch(function () {});
+	}
+});
+#endif
+
 namespace PyrosJoystick {
 
 	struct Device {
@@ -341,6 +405,10 @@ namespace PyrosJoystick {
 	inline bool HandleEvent(const SDL_Event &e)
 	{
 		State &s = Get();
+#ifdef __EMSCRIPTEN__
+		// (read by WebPump, not from SDL)
+		if (e.type >= SDL_JOYAXISMOTION && e.type <= SDL_JOYDEVICEREMOVED) return true;
+#endif
 		switch (e.type)
 		{
 		case SDL_JOYDEVICEADDED:
@@ -430,9 +498,42 @@ namespace PyrosJoystick {
 		}
 	}
 
+#ifdef __EMSCRIPTEN__
+	inline void WebPump()
+	{
+		static float now[8 * 85];
+		static bool there[8] = {};
+		PyrosWebPads(now);
+		float low = 0.f, high = 0.f;
+		for (int i = 0; i < 8; i++)
+		{
+			const float* d = now + i * 85;
+			const bool on = d[0] > 0.f;
+			if (on != there[i])
+			{
+				there[i] = on;
+				char* name = PyrosWebPadName(i, 0); char* id = PyrosWebPadName(i, 1);
+				p3d::InputManager::SetJoystickConnected((p3d::uint32)i, on, on ? name : "", on ? id : "", (p3d::uint32)d[1], (p3d::uint32)d[2], (p3d::uint32)d[3], false);
+				if (on) echo(std::string("[input] joystick ") + std::to_string(i) + ": '" + name + "' " + std::to_string((int)d[1]) + " axes, " + std::to_string((int)d[2]) + " buttons, " + std::to_string((int)d[3]) + " hats, " + id);
+				free(name); free(id);
+			}
+			if (!on) continue;
+			for (int a = 0; a < (int)d[1]; a++) p3d::InputManager::SetJoystickAxis((p3d::uint32)i, (p3d::uint32)a, d[4 + a]);
+			for (int b = 0; b < (int)d[2]; b++) p3d::InputManager::SetJoystickButton((p3d::uint32)i, (p3d::uint32)b, d[20 + b] > 0.5f);
+			if (d[3] > 0.f) p3d::InputManager::SetJoystickHat((p3d::uint32)i, 0, (p3d::uint32)d[84]);
+		}
+		for (int i = 0; i < 8; i++) { low = std::max(low, p3d::InputManager::GetJoypadRumble((p3d::uint32)i, false)); high = std::max(high, p3d::InputManager::GetJoypadRumble((p3d::uint32)i, true)); }
+		PyrosWebRumble(low, high);
+	}
+#endif
+
 	// Once a frame, after the events: the force each device was asked for.
 	inline void Pump()
 	{
+#ifdef __EMSCRIPTEN__
+		WebPump();
+		return;
+#endif
 		State &s = Get();
 		// (where a new device's axes rest: SDL has it with the first report, a moment after the device is opened, and sends no
 		// event for it - a trigger at rest read 0, half way down, until it was moved. Asked for again over its first seconds)

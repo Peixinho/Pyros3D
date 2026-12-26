@@ -213,6 +213,24 @@
   // second: on a phone's connection a game's worth of small files is a game's
   // worth of round trips.
   async function loadGame(Module) {
+    // (a game that keeps itself up to date: player-updates.js)
+    if (globalThis.PyrosUpdates) {
+      const up = await PyrosUpdates.open(Module.FS, status);
+      if (up) {
+        if (up.title) document.title = up.title;
+        wantLandscape = (up.width || 0) > (up.height || 0);
+        resize();
+        for (const k in (up.env || {})) if (!(k in Module.ENV)) Module.ENV[k] = up.env[k];
+        await PyrosUpdates.start();
+        note('the game, version ' + PyrosUpdates.version());
+        PyrosUpdates.tidy().catch(function (e) { note('tidy: ' + e.message); });
+        globalThis.pyrosSceneReady = function (scene) {
+          return PyrosUpdates.sceneReady(scene, function () { overlay.classList.remove('gone'); }, function () { status('Starting…', 1); setTimeout(function () { if (!failed) overlay.classList.add('gone'); canvas.focus(); }, 400); }, fail);
+        };
+        status('Starting…', 1);
+        return;
+      }
+    }
     const list = await (await fetch('game.files.json', { cache: 'no-cache' })).json();
     if (list.title) document.title = list.title;
     wantLandscape = (list.width || 0) > (list.height || 0);

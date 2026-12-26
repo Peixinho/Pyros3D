@@ -1,3 +1,6 @@
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include <ctime>
 #include <sys/stat.h>
 #include <Pyros3D/Rendering/ShaderGlobals.h>
@@ -1577,13 +1580,17 @@ void PyrosPlayer::ApplyPendingSceneLoadIfAny()
 	}
 #endif
 	const std::string requested = pendingLoadSceneName;
-	pendingLoadSceneName.clear();
-
 	// A bare name ("Level2") or an explicit project-relative path, same as
 	// the editor's loadScene().
 	std::string rel = requested;
 	if (rel.find('/') == std::string::npos && rel.find('\\') == std::string::npos)
 		rel = "scenes/" + rel + ".json";
+#if defined(__EMSCRIPTEN__)
+	// (a page that brings a scene's own files as it is first started - player/web/player-updates.js: asked each frame until
+	// they are there)
+	if (!EM_ASM_INT({ return globalThis.pyrosSceneReady ? (globalThis.pyrosSceneReady(UTF8ToString($0)) ? 1 : 0) : 1; }, rel.c_str())) return;
+#endif
+	pendingLoadSceneName.clear();
 
 #ifdef LUA_BINDINGS
 	p3d::LuaClearTasks(&lua);

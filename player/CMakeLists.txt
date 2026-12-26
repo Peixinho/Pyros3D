@@ -100,7 +100,7 @@ if (EMSCRIPTEN)
 		"SHELL:--profiling-funcs"
 		"SHELL:-sASSERTIONS=1"
 	)
-	foreach (page index.html player-shell.js manifest.webmanifest icon.png)
+	foreach (page index.html player-shell.js player-updates.js manifest.webmanifest icon.png)
 		add_custom_command(TARGET PyrosPlayer POST_BUILD
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different
 				${CMAKE_CURRENT_SOURCE_DIR}/web/${page}
