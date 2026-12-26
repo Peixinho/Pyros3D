@@ -3959,7 +3959,8 @@ namespace p3d {
 		dd[8] = rec.dofFocus; dd[9] = rec.dofRange; dd[10] = rec.dofBlur;
 		// (the shutter as a time - its share of a 60 Hz frame - not of whatever this frame lasted: as a share of each frame,
 		// the blur shrank to a quarter at 240 fps and changed length with every uneven frame - the picture pulsed)
-		dd[12] = rec.motionShutter * (1.f / 60.f) / std::max(postFrameSeconds, 1.f / 500.f); dd[13] = 24.f;
+		dd[12] = rec.motionShutter * (1.f / 60.f) / std::max(postFrameSeconds, 1.f / 500.f);
+		dd[13] = rec.motionLongest > 0.f ? std::max(rec.motionLongest * (f32)targetHeight, 1.f) : 24.f; dd[14] = rec.motionLongest > 0.f ? 1.f : 0.f;
 		graph.Use(cl, { { postTex, gfx::Access::ColorTarget } });
 		gfx::PassDesc pass;
 		pass.colorCount = 1; pass.colors[0].texture = postTex; pass.colors[0].load = gfx::Load::DontCare;
@@ -7024,7 +7025,7 @@ namespace p3d {
 		PYROS_PROFILE_SCOPE("R.Render");
 		// (the settings the recording reads, as they are now: the game's thread may set them again while the render thread
 		// records this frame - a shot's focus or grade then landed a frame early, an exposure restart was lost)
-		rec.dofFocus = dofFocus; rec.dofRange = dofRange; rec.dofBlur = dofBlur; rec.motionShutter = motionShutter;
+		rec.dofFocus = dofFocus; rec.dofRange = dofRange; rec.dofBlur = dofBlur; rec.motionShutter = motionShutter; rec.motionLongest = motionLongest;
 		rec.shaftsStrength = shaftsStrength; rec.grade = grade;
 		rec.bloomIntensity = bloomIntensity; rec.bloomThreshold = bloomThreshold; rec.bloomKnee = bloomKnee;
 		rec.exposureEV = exposureEV; rec.autoExposure = autoExposure; rec.exposureRestart = exposureRestart; exposureRestart = false;

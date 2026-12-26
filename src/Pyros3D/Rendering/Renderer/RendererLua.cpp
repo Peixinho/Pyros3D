@@ -83,10 +83,11 @@ namespace p3d {
 			// setExposureMeterFrom(metres): the auto exposure meters only what is that far and further - a cabin's view (0: all)
 			"setExposureMeterFrom", [](SceneRenderer &r, f32 metres) { r.SetExposureMeterFrom(metres); },
 			"setKeepPicture", [](SceneRenderer &r, bool on) { r.SetKeepPicture(on); },
-			// The lens and shutter: setSunShafts(strength), setDepthOfField(focus, range, blur) - blur 0 off - setMotionBlur(shutter)
+			// The lens and shutter: setSunShafts(strength), setDepthOfField(focus, range, blur) - blur 0 off - setMotionBlur(shutter,
+			// longest: the most smeared, a share of the picture's height - left out, 24 pixels)
 			"setSunShafts", [](SceneRenderer &r, f32 strength) { r.SetSunShafts(strength); },
 			"setDepthOfField", [](SceneRenderer &r, f32 focus, f32 range, f32 blur) { r.SetDepthOfField(focus, range, blur); },
-			"setMotionBlur", [](SceneRenderer &r, f32 shutter) { r.SetMotionBlur(shutter); },
+			"setMotionBlur", [](SceneRenderer &r, f32 shutter, sol::optional<f32> longest) { r.SetMotionBlur(shutter, longest.value_or(0.f)); },
 			// (the sun's shadows ray-traced: setRayTracedShadows(on, sun's angular radius in degrees - 0.53 if not said))
 			"setRayTracedReflections", [](SceneRenderer &r, bool on) { r.SetRayTracedReflections(on); },
 			"setRayTracedShadows", [](SceneRenderer &r, bool on, sol::optional<f32> degrees) { r.SetRayTracedShadows(on, degrees.value_or(0.53f) * 0.017453293f); },

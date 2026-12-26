@@ -9,7 +9,7 @@ layout(set = 0, binding = 0, std140) uniform DrawData
 	vec4 shafts;     // x how strong (0 off), y how fast they fade along their length, z how far toward the sun they reach (0..1)
 	vec4 sun;        // xy the sun on the screen (0..1, y down), z 1 when it is in front of the eye, w its height over the horizon
 	vec4 dof;        // x the distance in focus (m), y how deep the sharp band is (m), z the largest blur (pixels; 0 off)
-	vec4 motion;     // x how strong (the shutter: 1 a whole frame's move; 0 off), y the most a pixel is smeared (pixels)
+	vec4 motion;     // x how strong (the shutter: 1 a whole frame's move; 0 off), y the most a pixel is smeared (pixels), z 1: a long smear (below)
 } uDraw;
 layout(set = 1, binding = 1) uniform texture2D uScene;
 layout(set = 1, binding = 2) uniform sampler uLinearClamp;
@@ -96,7 +96,31 @@ void main()
 		{
 			v *= min(1.0, uDraw.motion.y / len);
 			vec3 sum = c; float n = 1.0;
-			for (int i = 0; i < 8; i++)
+			if (uDraw.motion.z > 0.5)
+			{
+				// (long: a sample every 3 pixels or so, shifted by noise - eight over a tenth of the picture are eight copies.
+				// And what is nearer and moves less than the way to it - the car a camera follows - is not what passed
+				// here: left in, it hung as a ghost along the streaks beside it)
+				float reach = min(len, uDraw.motion.y);
+				int N = int(clamp(ceil(reach / 3.0), 8.0, 40.0));
+				float shift = InterleavedNoise(gl_FragCoord.xy + fract(uFrame.sky.z * 5.77) * 97.0);
+				float d0 = DepthAt(vUV); float far = d0 <= 0.0 ? 1e5 : DepthDistance(d0);
+				for (int i = 0; i < N; i++)
+				{
+					float t = (float(i) + shift) / float(N) - 0.5;
+					vec2 uv = vUV - v * t;
+					float ds = DepthAt(uv);
+					float w = 1.0;
+					if (ds > 0.0 && DepthDistance(ds) < far * 0.92)
+					{
+						vec2 vs = texture(sampler2D(uVelocity, uLinearClamp), uv).xy;
+						float own = abs(vs.x) > 1000.0 ? 0.0 : length(vs * uDraw.motion.x / px) * 0.5;
+						w = clamp(own - abs(t) * reach + 1.0, 0.0, 1.0);
+					}
+					sum += texture(sampler2D(uScene, uLinearClamp), uv).rgb * w; n += w;
+				}
+			}
+			else for (int i = 0; i < 8; i++)
 			{
 				float t = (float(i) + 0.5) / 8.0 - 0.5;
 				sum += texture(sampler2D(uScene, uLinearClamp), vUV - v * t).rgb; n += 1.0;

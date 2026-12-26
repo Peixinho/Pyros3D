@@ -256,7 +256,7 @@ namespace p3d {
 			skyOn = o.skyOn; hazeDensity = o.hazeDensity; cloudCover = o.cloudCover; cloudSize = o.cloudSize; cloudSteps = o.cloudSteps; cloudShadow = o.cloudShadow;
 			reflectionsOn = o.reflectionsOn; reflectionReach = o.reflectionReach; reflectionSteps = o.reflectionSteps;
 			lodOn = o.lodOn; cullingOn = o.cullingOn; probesOn = o.probesOn;
-			shaftsStrength = o.shaftsStrength; dofFocus = o.dofFocus; dofRange = o.dofRange; dofBlur = o.dofBlur; motionShutter = o.motionShutter;
+			shaftsStrength = o.shaftsStrength; dofFocus = o.dofFocus; dofRange = o.dofRange; dofBlur = o.dofBlur; motionShutter = o.motionShutter; motionLongest = o.motionLongest;
 			SetGlobalIllumination(o.gi);
 		}
 		gfx::Texture drawingInto;     // (this view's target while it draws: a SceneView's picture is not read into itself)
@@ -339,8 +339,13 @@ namespace p3d {
 		// out of focus), motion blur (the shutter: 1 a whole frame's move on screen; ~0.5 a film camera's)
 		void SetSunShafts(const f32 strength) { shaftsStrength = std::max(strength, 0.f); }
 		void SetDepthOfField(const f32 focus, const f32 range, const f32 blur) { dofFocus = std::max(focus, 0.01f); dofRange = std::max(range, 0.f); dofBlur = std::min(std::max(blur, 0.f), 64.f); }
-		void SetMotionBlur(const f32 shutter) { motionShutter = std::min(std::max(shutter, 0.f), 2.f); }
-		f32 shaftsStrength = 0.f, dofFocus = 10.f, dofRange = 4.f, dofBlur = 0.f, motionShutter = 0.f;
+		// longest: the most a pixel is smeared, as a share of the picture's height (up to 0.25), for a camera turning fast;
+		// what stands sharp in front then stays out of the smear behind it. 0: 24 pixels
+		void SetMotionBlur(const f32 shutter, const f32 longest = 0.f)
+		{
+			motionShutter = std::min(std::max(shutter, 0.f), 2.f); motionLongest = std::min(std::max(longest, 0.f), 0.25f);
+		}
+		f32 shaftsStrength = 0.f, dofFocus = 10.f, dofRange = 4.f, dofBlur = 0.f, motionShutter = 0.f, motionLongest = 0.f;
 		// The scene's reflection probes (ReflectionProbe): seen by this renderer - a probe a frame, six views of it by a
 		// renderer of its own - into its probe atlas, and reflected inside their boxes (on unless said)
 		void SetReflectionProbes(const bool on) { probesOn = on; }
@@ -784,7 +789,7 @@ namespace p3d {
 		// (two targets in turn: each frame's clouds blended into the last's)
 		gfx::Texture cloudNoise, cloudTex[2]; gfx::Sampler repeatLinear; gfx::Pipeline cloudsPipeline; gfx::Shader cloudsFS; gfx::BindGroup cloudsGroup[2], skyGroups[2];
 		Matrix previousViewProjection; bool cloudHistory = false; uint32 cloudFrame = 0; f32 postFrameSeconds = 1.f / 60.f; f32 cloudLogAt = -10.f;
-		struct RecordedSettings { f32 dofFocus = 0.f, dofRange = 0.f, dofBlur = 0.f, motionShutter = 0.f, shaftsStrength = 0.f, bloomIntensity = 0.f, bloomThreshold = 0.f, bloomKnee = 0.f, exposureEV = 0.f; bool autoExposure = false, exposureRestart = false; Grade grade; } rec; f32 cloudLastSeconds = 0.f;
+		struct RecordedSettings { f32 dofFocus = 0.f, dofRange = 0.f, dofBlur = 0.f, motionShutter = 0.f, motionLongest = 0.f, shaftsStrength = 0.f, bloomIntensity = 0.f, bloomThreshold = 0.f, bloomKnee = 0.f, exposureEV = 0.f; bool autoExposure = false, exposureRestart = false; Grade grade; } rec; f32 cloudLastSeconds = 0.f;
 		void CreateClouds();
 		void RecordClouds(gfx::CommandList* cl, const uint32 frameOffset, const uint32 slot, const uint32 cur);
 		// Ambient occlusion: a 1x depth prepass, GTAO at half resolution, blurred both ways (aoA is the result)
