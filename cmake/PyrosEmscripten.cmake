@@ -47,7 +47,7 @@ if (PYROS_WEB_THREADS)
 	add_link_options(-pthread
 		"SHELL:-sPTHREAD_POOL_SIZE=navigator.hardwareConcurrency+6"
 		"SHELL:-sPTHREAD_POOL_SIZE_STRICT=0"
-		"SHELL:-sMALLOC=mimalloc")
+		"SHELL:-sMALLOC=dlmalloc")
 	message(STATUS "Pyros3D: the browser build with threads - its page wants COOP/COEP headers")
 endif()
 

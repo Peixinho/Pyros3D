@@ -39,6 +39,51 @@ namespace p3d {
 	void Texture::SetPixelsWanted(const bool on) { g_pixelsWanted.store(on); }
 	bool Texture::GetPixelsWanted() { return g_pixelsWanted.load(); }
 
+	// Pictures unpacked and made into blocks on many threads, each with some twenty bytes a pixel in hand: no more of them at
+	// once than there is room for, where there is little - a browser's page has 4 GB for everything, and fourteen 4096
+	// pictures together asked for all of it. A big one waits for its room, the small ones go on beside it
+	namespace {
+		struct UnpackingRoom
+		{
+#ifdef __EMSCRIPTEN__
+			static std::mutex &Guard() { static std::mutex m; return m; }
+			static std::condition_variable &Freed() { static std::condition_variable c; return c; }
+			static uint64 &InHand() { static uint64 n = 0; return n; }
+			uint64 pixels = 0;
+			explicit UnpackingRoom(const std::string &path)
+			{
+				int w = 0, h = 0, n = 0;
+				if (!stbi_info(path.c_str(), &w, &h, &n) || w <= 0 || h <= 0) return;
+				const uint64 most = 20u * 1024u * 1024u;
+				pixels = (uint64)w * (uint64)h;
+				std::unique_lock<std::mutex> l(Guard());
+				Freed().wait(l, [&]() { return InHand() == 0 || InHand() + pixels <= most; });
+				InHand() += pixels;
+			}
+			~UnpackingRoom() { if (!pixels) return; { std::lock_guard<std::mutex> l(Guard()); InHand() -= pixels; } Freed().notify_all(); }
+#else
+			explicit UnpackingRoom(const std::string &) {}
+#endif
+		};
+	}
+	bool Texture::LazyPixels()
+	{
+#ifdef __EMSCRIPTEN__
+		static const bool on = !(getenv("PYROS_TEXTURES_LAZY") && getenv("PYROS_TEXTURES_LAZY")[0] == '0');
+#else
+		static const bool on = getenv("PYROS_TEXTURES_LAZY") && getenv("PYROS_TEXTURES_LAZY")[0] == '1';
+#endif
+		return on;
+	}
+	const std::vector<uchar>* Texture::ReadLazyPixels() const
+	{
+		DecodedImage image;
+		if (!DecodeFile(Filename, image) || image.width != (int32)GetWidth(0) || image.height != (int32)GetHeight(0)) return NULL;
+		std::vector<uchar> &kept = const_cast<Texture*>(this)->cpuPixels[std::make_pair((uint32)TextureType::Texture, 0u)];
+		kept = std::move(image.pixels);
+		return &kept;
+	}
+
 	bool Texture::LoadTexture(const std::string& Filename, const uint32 Type, bool Mipmapping, const uint32 level)
 	{
 		this->Type = Type;
@@ -75,6 +120,25 @@ namespace p3d {
 			echo("ERROR: could not read the HDR image " + Filename);
 		}
 
+		lazyPixels = false;
+		if (level == 0 && Mipmapping && Type == TextureType::Texture && LazyPixels() && InCompressedLoads())
+		{
+			int w = 0, h = 0, n = 0;
+			File file;
+			// (its size alone; one in no whole blocks is not taken so, and read as ever)
+			if (file.Open(Filename) && file.Size() > 0 && stbi_info_from_memory(&file.GetData()[0], (int)file.Size(), &w, &h, &n) && w >= 4 && h >= 4 && w % 4 == 0 && h % 4 == 0)
+			{
+				file.Close();
+				DecodedImage none; none.width = w; none.height = h;
+				UploadDecoded(none, Mipmapping, 0);
+				cpuPixels.clear();
+				this->Filename = Filename; this->RawData.clear(); this->RawData.shrink_to_fit();
+				averageColour = Vec3(0.2f, 0.2f, 0.2f); haveAverageColour = true;     // (not read: a grey, for the moment before it is there)
+				wantsBlocks = lazyPixels = true;
+				return true;
+			}
+			file.Close();
+		}
 		DecodedImage image;
 		bool status = AssetBundle::TakeImage(Filename, image) || DecodeFile(Filename, image);
 		if (status && level == 0)
@@ -157,16 +221,19 @@ namespace p3d {
 		if (w <= 0 || h <= 0) return;
 		const size_t count = (size_t)w * (size_t)h;
 
-		std::vector<int32> src(count, -1);
+		// (looked at before anything is made for it: most pictures need none of this, and what it works with is three times
+		// the picture - 200 MB beside a 4096 one)
 		size_t opaque = 0, needsFill = 0;
 		for (size_t i = 0; i < count; i++)
 		{
 			const uchar* p = &pixels[i * 4];
-			if (p[3] != 0) { src[i] = (int32)i; opaque++; }
+			if (p[3] != 0) opaque++;
 			else if (p[0] == 0 && p[1] == 0 && p[2] == 0) needsFill++;
 		}
 		// Nothing to bleed, or nothing to bleed *from*.
 		if (needsFill == 0 || opaque == 0) return;
+		std::vector<int32> src(count, -1);
+		for (size_t i = 0; i < count; i++) if (pixels[i * 4 + 3] != 0) src[i] = (int32)i;
 
 		// Squared distance from (x,y) to the candidate's source texel; -1
 		// sources never win because they are rejected before this is called.
@@ -442,6 +509,7 @@ namespace p3d {
 		if (HasCompressedCache(Filename)) return true;
 		std::filesystem::path cacheFile; uint64 srcSize = 0; int64 srcTime = 0; std::string where;
 		if (!CacheFileFor(Filename, cacheFile, srcSize, srcTime, &where)) return false;
+		const UnpackingRoom room(Filename);
 		DecodedImage image;
 		if (!DecodeFile(Filename, image) || image.width < 4 || image.height < 4) return false;
 		TexCacheHeader hd;

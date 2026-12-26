@@ -1436,16 +1436,17 @@ namespace p3d {
 		struct Spent { f64 &ms; Texture* src; std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now(); ~Spent() {
 			const f64 d = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t0).count(); ms += d;
 			static int said = 0; if (d > 8.0 && said < 40) { said++; fprintf(stderr, "[renderer] a texture made on the frame in %.1f ms: %s %ux%u blocks=%d\n", d, src->GetFilename().c_str(), src->GetWidth(0), src->GetHeight(0), (int)src->wantsBlocks); } } } spent{ textureMsThisFrame, source };
-		const std::vector<uchar>* pixels = source->GetCpuPixels(source->GetTextureType(), 0);
+		// (one not kept unpacked - Texture::LazyPixels: read only if its blocks are not to be had, below)
+		const std::vector<uchar>* pixels = source->PixelsAreLazy() ? NULL : source->GetCpuPixels(source->GetTextureType(), 0);
 		const uint32 w = source->GetWidth(0), h = source->GetHeight(0);
-		if (!pixels || w == 0 || h == 0) return g.texture ? g.texture : fallback;
+		if ((!pixels && !source->PixelsAreLazy()) || w == 0 || h == 0) return g.texture ? g.texture : fallback;
 		// Float data - an FFT sea's displacement and slopes, remade every frame: as half floats (filterable on every
 		// backend; 32-bit floats are not on WebGPU), its whole mip chain, the texture kept and written again in place.
 		// (Read as RGBA8, sixteen bytes a texel failed the size test above all: the sea sampled white - foam all over)
 		{
 			const uint32 dt = source->GetDataType();
 			const uint32 floatChannels = dt == TextureDataType::RGBA32F ? 4 : dt == TextureDataType::RGB32F ? 3 : dt == TextureDataType::RG32F ? 2 : dt == TextureDataType::R32F ? 1 : 0;
-			if (floatChannels && pixels->size() == (size_t)w * h * floatChannels * 4)
+			if (floatChannels && pixels && pixels->size() == (size_t)w * h * floatChannels * 4)
 			{
 				const f32* src = (const f32*)pixels->data();
 				std::vector<std::vector<uint16_t> > mips(1, std::vector<uint16_t>((size_t)w * h * 4));
@@ -1559,6 +1560,9 @@ namespace p3d {
 		}
 		// As RGBA8: a one-channel picture (a font's coverage) into every channel, two as grey and alpha, three with alpha 1,
 		// with its whole chain down to 1x1
+		struct LetGo { Texture* t; ~LetGo() { t->DropPixels(); } } letGo{ source };     // (however this ends)
+		if (!pixels) pixels = source->GetCpuPixels(source->GetTextureType(), 0);
+		if (!pixels) return g.texture ? g.texture : fallback;
 		const size_t texels = (size_t)w * h, channels = pixels->size() / texels;
 		if (channels < 1 || channels > 4 || pixels->size() != texels * channels) return g.texture ? g.texture : fallback;
 		// (a picture without mips rewritten as it plays - a film's frames: level 0 alone, into the texture it has while its

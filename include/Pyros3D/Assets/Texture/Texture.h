@@ -276,11 +276,20 @@ namespace p3d {
 		// Empty whenever GetFilename() is non-empty (redundant then).
 		const std::vector<uchar> &GetRawData() const { return RawData; }
 
+		// Pictures not kept unpacked: a material's map from a file that the renderer takes in blocks (wantsBlocks) is only its
+		// size until its pixels are asked for (GetCpuPixels - then read, and let go again by DropPixels). Kept, a circuit and
+		// its cars' were two gigabytes nobody read, half of all a browser's page may have. On in a browser; elsewhere
+		// PYROS_TEXTURES_LAZY=1
+		static bool LazyPixels();
+		bool PixelsAreLazy() const { return lazyPixels; }
+		void DropPixels() { if (lazyPixels) cpuPixels.erase(std::make_pair((uint32)TextureType::Texture, 0u)); }
+
 		// The pixels, kept on the CPU (the renderer makes the GPU texture itself) - by face (a TextureType: Texture, or a cubemap's face) and mip level.
 		// RGBA8 for a decoded picture; otherwise as DataType says. GetCpuRevision() changes when any does.
 		const std::vector<uchar>* GetCpuPixels(const uint32 face = 0, const uint32 level = 0) const
 		{
 			std::map<std::pair<uint32, uint32>, std::vector<uchar> >::const_iterator i = cpuPixels.find(std::make_pair(face, level));
+			if (i == cpuPixels.end() && lazyPixels && level == 0 && face == (uint32)TextureType::Texture) return ReadLazyPixels();
 			return i == cpuPixels.end() ? NULL : &i->second;
 		}
 		uint32 GetCpuRevision() const { return cpuRevision; }
@@ -295,6 +304,8 @@ namespace p3d {
 	private:
 		std::map<std::pair<uint32, uint32>, std::vector<uchar> > cpuPixels;
 		uint32 cpuRevision = 0;
+		bool lazyPixels = false;
+		const std::vector<uchar>* ReadLazyPixels() const;
 		static uint32 NextInstanceID();
 		uint32 instanceId = NextInstanceID();
 		void KeepCpuPixels(const uint32 level, std::vector<uchar> &&pixels) { cpuPixels[std::make_pair(Type, level)] = std::move(pixels); cpuRevision++; }
