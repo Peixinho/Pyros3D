@@ -263,6 +263,13 @@ namespace p3d { namespace gfx {
 			Format BackbufferFormat() const override { return FromWGPU(viewFormat); }
 			bool ReadTexture(Texture t, std::vector<uint8_t> &out) override;
 			bool ReadTextures(const Texture* ts, const uint32_t count, std::vector<std::vector<uint8_t> > &out) override;
+			uint64_t ReadTexturesLater(const Texture* ts, const uint32_t count) override;
+			bool ReadTexturesDone(const uint64_t ticket, std::vector<std::vector<uint8_t> > &out) override;
+			// (a texture's bytes on their way back: copied to a buffer, which is then mapped - state 1 it is, 2 it could not be)
+			struct Staging { WGPUBuffer buffer = nullptr; uint32_t w = 0, h = 0, bpt = 0, row = 0; std::atomic<int> state{0}; };
+			bool CopyOut(const Texture* ts, const uint32_t count, Staging* st);
+			static void TakeIn(Staging &s, std::vector<uint8_t> &out);
+			std::map<uint64_t, std::pair<Staging*, uint32_t> > later;
 
 			Buffer CreateBuffer(const BufferDesc &d, const void* initial) override;
 			Texture CreateTexture(const TextureDesc &d, const TextureData* data, uint32_t count) override;
@@ -979,11 +986,8 @@ namespace p3d { namespace gfx {
 			return mapped;
 		}
 
-		bool WebGPUDevice::ReadTextures(const Texture* ts, const uint32_t count, std::vector<std::vector<uint8_t> > &out)
+		bool WebGPUDevice::CopyOut(const Texture* ts, const uint32_t count, Staging* st)
 		{
-			out.assign(count, std::vector<uint8_t>());
-			struct Staging { WGPUBuffer buffer = nullptr; uint32_t w = 0, h = 0, bpt = 0, row = 0; bool mapped = false; };
-			std::vector<Staging> st(count);
 			WGPUCommandEncoderDescriptor ed = {}; WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(device, &ed);
 			bool ok = true;
 			for (uint32_t i = 0; i < count && ok; i++)
@@ -1005,30 +1009,67 @@ namespace p3d { namespace gfx {
 			WGPUCommandBufferDescriptor cd = {}; WGPUCommandBuffer cb = wgpuCommandEncoderFinish(e, &cd);
 			if (ok) wgpuQueueSubmit(queue, 1, &cb);
 			wgpuCommandBufferRelease(cb); wgpuCommandEncoderRelease(e);
+			if (!ok) for (uint32_t i = 0; i < count; i++) if (st[i].buffer) { wgpuBufferRelease(st[i].buffer); st[i].buffer = nullptr; }
+			return ok;
+		}
+
+		void WebGPUDevice::TakeIn(Staging &s, std::vector<uint8_t> &out)
+		{
+			const uint8_t* p = (const uint8_t*)wgpuBufferGetConstMappedRange(s.buffer, 0, (uint64_t)s.row * s.h);
+			out.resize((size_t)s.w * s.h * s.bpt);
+			for (uint32_t y = 0; y < s.h; y++) memcpy(&out[(size_t)y * s.w * s.bpt], p + (size_t)y * s.row, (size_t)s.w * s.bpt);
+			wgpuBufferUnmap(s.buffer);
+		}
+
+		bool WebGPUDevice::ReadTextures(const Texture* ts, const uint32_t count, std::vector<std::vector<uint8_t> > &out)
+		{
+			out.assign(count, std::vector<uint8_t>());
+			std::vector<Staging> st(count);
+			if (!CopyOut(ts, count, st.data())) return false;
 			std::vector<WGPUFutureWaitInfo> waits;
-			for (uint32_t i = 0; i < count && ok; i++)
+			for (Staging &s : st)
 			{
-				WGPUBufferMapCallbackInfo mc = {}; mc.mode = WGPUCallbackMode_WaitAnyOnly; mc.userdata1 = &st[i].mapped;
-				mc.callback = [](WGPUMapAsyncStatus s, WGPUStringView, void* u1, void*) { *(bool*)u1 = s == WGPUMapAsyncStatus_Success; };
-				WGPUFutureWaitInfo wf = {}; wf.future = wgpuBufferMapAsync(st[i].buffer, WGPUMapMode_Read, 0, (uint64_t)st[i].row * st[i].h, mc);
+				WGPUBufferMapCallbackInfo mc = {}; mc.mode = WGPUCallbackMode_WaitAnyOnly; mc.userdata1 = &s;
+				mc.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* u1, void*) { ((Staging*)u1)->state.store(status == WGPUMapAsyncStatus_Success ? 1 : 2); };
+				WGPUFutureWaitInfo wf = {}; wf.future = wgpuBufferMapAsync(s.buffer, WGPUMapMode_Read, 0, (uint64_t)s.row * s.h, mc);
 				waits.push_back(wf);
 			}
 			for (WGPUFutureWaitInfo &wf : waits) wgpuInstanceWaitAny(instance, 1, &wf, UINT64_MAX);
+			bool ok = true;
 			for (uint32_t i = 0; i < count; i++)
 			{
-				Staging &s = st[i];
-				if (!s.buffer) continue;
-				if (ok && s.mapped)
-				{
-					const uint8_t* p = (const uint8_t*)wgpuBufferGetConstMappedRange(s.buffer, 0, (uint64_t)s.row * s.h);
-					out[i].resize((size_t)s.w * s.h * s.bpt);
-					for (uint32_t y = 0; y < s.h; y++) memcpy(&out[i][(size_t)y * s.w * s.bpt], p + (size_t)y * s.row, (size_t)s.w * s.bpt);
-					wgpuBufferUnmap(s.buffer);
-				}
-				else ok = false;
-				wgpuBufferRelease(s.buffer);
+				if (st[i].state.load() == 1) TakeIn(st[i], out[i]); else ok = false;
+				wgpuBufferRelease(st[i].buffer);
 			}
 			return ok;
+		}
+
+		uint64_t WebGPUDevice::ReadTexturesLater(const Texture* ts, const uint32_t count)
+		{
+			// (the same copies, their maps heard of as the frames go by - BeginFrame's ProcessEvents. A wait here stopped the
+			// frame until the GPU had done all before it, and a browser may not allow one inside a frame at all)
+			Staging* st = new Staging[count];
+			if (!CopyOut(ts, count, st)) { delete[] st; return 0; }
+			for (uint32_t i = 0; i < count; i++)
+			{
+				WGPUBufferMapCallbackInfo mc = {}; mc.mode = WGPUCallbackMode_AllowProcessEvents; mc.userdata1 = &st[i];
+				mc.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* u1, void*) { ((Staging*)u1)->state.store(status == WGPUMapAsyncStatus_Success ? 1 : 2); };
+				wgpuBufferMapAsync(st[i].buffer, WGPUMapMode_Read, 0, (uint64_t)st[i].row * st[i].h, mc);
+			}
+			later[++laterNext] = std::make_pair(st, count);
+			return laterNext;
+		}
+
+		bool WebGPUDevice::ReadTexturesDone(const uint64_t ticket, std::vector<std::vector<uint8_t> > &out)
+		{
+			std::map<uint64_t, std::pair<Staging*, uint32_t> >::iterator i = later.find(ticket);
+			if (i == later.end()) return false;
+			Staging* st = i->second.first; const uint32_t count = i->second.second;
+			for (uint32_t k = 0; k < count; k++) if (st[k].state.load() != 1) return false;     // (one that could not be: the device is lost)
+			out.assign(count, std::vector<uint8_t>());
+			for (uint32_t k = 0; k < count; k++) { TakeIn(st[k], out[k]); wgpuBufferRelease(st[k].buffer); }
+			delete[] st; later.erase(i);
+			return true;
 		}
 
 		Texture WebGPUDevice::AcquireBackbuffer()

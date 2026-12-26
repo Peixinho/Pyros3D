@@ -29,10 +29,22 @@ set(PYROS_EMSCRIPTEN_SHELL_FLAGS
 	"SHELL:-sUSE_SDL=2"
 	"SHELL:-sUSE_FREETYPE=1"
 	"SHELL:-sALLOW_MEMORY_GROWTH=1"
-	"SHELL:-sDISABLE_EXCEPTION_CATCHING=0"
 	# (what the script store's EM_ASM calls to hand a string back - PyrosLuaMisc.cpp)
 	"SHELL:-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$stringToNewUTF8"
 )
+
+# ---------------------------------------------------------------------------
+# Exceptions. As JavaScript's (the old way), every call made where one could be caught goes out to JavaScript and back:
+# a good part of a frame. PYROS_WEB_WASM_EXCEPTIONS=ON: WebAssembly's own, calls at no cost - for the whole tree, and with
+# them the waits for the browser by JSPI and not by Asyncify, which cannot live with them (Chrome and Edge 137 on).
+# ---------------------------------------------------------------------------
+option(PYROS_WEB_WASM_EXCEPTIONS "The browser build with WebAssembly's own exceptions, and JSPI" OFF)
+if (PYROS_WEB_WASM_EXCEPTIONS)
+	add_compile_options(-fwasm-exceptions)
+	add_link_options(-fwasm-exceptions)
+else()
+	list(APPEND PYROS_EMSCRIPTEN_SHELL_FLAGS "SHELL:-sDISABLE_EXCEPTION_CATCHING=0")
+endif()
 
 # ---------------------------------------------------------------------------
 # Threads (PYROS_WEB_THREADS=ON): the job system's workers, the asset streamer, the maps made ready beside the frame.

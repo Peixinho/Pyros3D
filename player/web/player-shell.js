@@ -220,6 +220,8 @@
     document.body.appendChild(b);
   }
   function fail(text) {
+    // (a player built with WebAssembly's own exceptions waits for the browser by JSPI: one without it stops as it loads)
+    if (!('Suspending' in WebAssembly) && /JSPI|Suspending|promising/.test(text)) text = 'This browser is too old for the game. A current Chrome or Edge (137 or later) runs it.';
     console.error(text);
     if (failed) return;
     failed = true;

@@ -92,7 +92,12 @@ function(pyros_add_webgpu_browser target found)
 	# (the port on every compile that sees webgpu.h, and on the link of whatever links the engine; Asyncify: the device
 	# waits for its adapter and device once, when it is made)
 	target_compile_options(${target} PUBLIC "SHELL:--use-port=${PORT}")
-	target_link_options(${target} PUBLIC "SHELL:--use-port=${PORT}" "SHELL:-sASYNCIFY=1" "SHELL:-sASYNCIFY_STACK_SIZE=1048576")
+	target_link_options(${target} PUBLIC "SHELL:--use-port=${PORT}")
+	if (PYROS_WEB_WASM_EXCEPTIONS)
+		target_link_options(${target} PUBLIC "SHELL:-sJSPI=1")
+	else()
+		target_link_options(${target} PUBLIC "SHELL:-sASYNCIFY=1" "SHELL:-sASYNCIFY_STACK_SIZE=1048576")
+	endif()
 	# (with threads: the sound mixed on the browser's own audio thread - an AudioWorklet - and not on the page's, where a
 	# long frame repeated the last of the music. miniaudio waits for it once, as it starts: Asyncify, which is on above)
 	if (PYROS_WEB_THREADS)
