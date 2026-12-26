@@ -34,6 +34,7 @@
 namespace p3d {
 
 	class SceneGraph;
+	class GameObject;
 	class IGeometry;
 	class GeometryBuffer;
 	class Texture;
@@ -76,6 +77,8 @@ namespace p3d {
 		bool ui = true;
 		// Where nothing was drawn, nothing: alpha 0 there - a picture to lay over something else (an inventory's figure)
 		bool transparent = false;
+		// Not drawn in this view: these objects and all they carry (a reflection probe's - ReflectionProbe::LeaveOut)
+		const std::vector<const GameObject*>* leftOut = nullptr;
 		// The picture's mip chain, made on the GPU once it is drawn (SceneView::SetMipmaps - a car's dash screen, seen a
 		// quarter its size: without mips its thin lines and small text fell between the screen's pixels, half there or
 		// gone). `mipped`: what is shown - target's size and format, its whole chain, TexSampled | TexCopyDst;

@@ -5552,6 +5552,12 @@ namespace p3d {
 			if (!rm || !rm->Active || !rm->Geometry || !rm->renderingComponent || !rm->renderingComponent->GetOwner()) continue;
 			RenderingComponent* rc = rm->renderingComponent;
 			GameObject* owner = rc->GetOwner();
+			if (view.leftOut && !view.leftOut->empty())
+			{
+				bool out = false;
+				for (GameObject* o = owner; o && !out; o = o->GetParent()) out = std::find(view.leftOut->begin(), view.leftOut->end(), o) != view.leftOut->end();
+				if (out) continue;
+			}
 			const bool instancedComponent = rc->GetComponentType() == ComponentType::RenderingInstancedComponent;
 			// (an instanced set with nothing to draw now - a block of plants emptied, or not yet filled: passed over before anything
 			// else of it is looked at. Thousands of an island's were made into draw items every frame, to be dropped at the end)
@@ -6932,7 +6938,7 @@ namespace p3d {
 			m.m[8] = -f.x; m.m[9] = -f.y; m.m[10] = -f.z; m.m[11] = 0.f;
 			m.m[12] = probeAt.x; m.m[13] = probeAt.y; m.m[14] = probeAt.z; m.m[15] = 1.f;
 			v.fovY = 90.f; v.nearZ = next->GetNear(); v.width = v.height = kProbeFace;
-			v.target = probeFaceLdr; v.hdrCopy = probeFaces[i]; v.hostFrame = true; v.ui = false;
+			v.target = probeFaceLdr; v.hdrCopy = probeFaces[i]; v.hostFrame = true; v.ui = false; v.leftOut = &next->GetLeftOut();
 			r.Render(scene, v);
 			// (a view with something not drawn yet - its pipeline still being made - is drawn again next frame)
 			if (r.notDrawnYet == 0) probeFace++;

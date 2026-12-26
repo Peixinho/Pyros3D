@@ -14,6 +14,7 @@
 namespace p3d {
 
 	class SceneGraph;
+	class GameObject;
 
 	// A reflection probe: the scene seen from this object's position, in every direction, kept
 	// blurred for each roughness - what a metal or a polished floor inside its box reflects, where
@@ -60,6 +61,12 @@ namespace p3d {
 		bool IsLive() const { return live; }
 		void SetNear(const f32 metres) { nearZ = metres > 0.01f ? metres : 0.01f; }
 		f32 GetNear() const { return nearZ; }
+		// Not in its picture: this object and all it carries - the car a live probe rides with, which would lie across its
+		// own reflection of the road, and slide over it as the car leaves the place it was seen from. (Kept as who they
+		// are, never looked into: one destroyed since is nobody)
+		void LeaveOut(const GameObject* object) { if (object) leftOut.push_back(object); }
+		void LeaveNothingOut() { leftOut.clear(); }
+		const std::vector<const GameObject*> &GetLeftOut() const { return leftOut; }
 
 		// See it again
 		void Capture() { captureRevision++; }
@@ -75,6 +82,7 @@ namespace p3d {
 		uint32 captureRevision = 1;
 		bool mirrorsOnly = false;
 		bool live = false; f32 nearZ = 0.05f;
+		std::vector<const GameObject*> leftOut;
 	};
 
 	// Every probe of the process

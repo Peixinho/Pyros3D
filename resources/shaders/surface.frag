@@ -1379,7 +1379,7 @@ void main()
 		// upright wet thing - a car's glass, its carbon, a wall - then took the screen's reflections too, each a few pixels
 		// of some other part of the picture, changing as the car moved: "the reflections on cars flicker a lot")
 		float probeCover;
-		vec3 probe = ProbeReflection(vWorldPosition, r, envRoughness, coat > 0.0 || s.alpha < 0.999 || metallic > 0.5, probeCover);
+		vec3 probe = ProbeReflection(vWorldPosition, r, envRoughness, coat > 0.0 || (s.alpha < 0.999 && roughness < 0.5) || metallic > 0.5, probeCover);     // (see-through and rough is no glass: tyre marks laid on a road, which took a car's probe where the road round them did not)
 		if (uFrame.frame.w == 17.0) { outColor = vec4(probeCover > 0.0 ? probe * probeCover : vec3(0.3, 0.0, 0.3), 1.0); return; }     // (PYROS_RENDERER_DEBUG=probe: what the reflection probe here gives; violet none)
 		bool giReflects;
 		vec3 giReflection = DDGIReflection(vWorldPosition, n, r, envRoughness, giReflects);

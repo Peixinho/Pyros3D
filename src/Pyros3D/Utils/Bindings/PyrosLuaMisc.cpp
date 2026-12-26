@@ -1163,7 +1163,9 @@ end
 				"setBlend", &ReflectionProbe::SetBlend, "getBlend", &ReflectionProbe::GetBlend,
 				// (live: seen again all the time, a view a frame - one carried along; near: what stands this close is not seen)
 				"setLive", &ReflectionProbe::SetLive, "isLive", &ReflectionProbe::IsLive,
-				"setNear", &ReflectionProbe::SetNear, "getNear", &ReflectionProbe::GetNear);
+				"setNear", &ReflectionProbe::SetNear, "getNear", &ReflectionProbe::GetNear,
+				// (not in its picture: an object and all it carries - the car the probe rides with)
+				"leaveOut", [](ReflectionProbe &p, GameObject* go) { p.LeaveOut(go); }, "leaveNothingOut", &ReflectionProbe::LeaveNothingOut);
 			{
 				sol::table rpt = lua->create_named_table("reflectionProbes");
 				rpt.set_function("captureAll", []() { ReflectionProbes::CaptureAll(NULL); });
