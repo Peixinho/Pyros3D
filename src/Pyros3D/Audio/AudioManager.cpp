@@ -69,6 +69,7 @@ namespace p3d {
 			}
 			limiterGain = gain;
 			limiterPeak = peak;
+#if !defined(MA_EMSCRIPTEN)     // (no files on a browser's audio thread)
 			// PYROS_AUDIO_CAPTURE=<file>: the mix as it leaves for the device, raw float32
 			// interleaved (rate and channels said once on stderr) - to measure what a game
 			// sounds like without listening to it
@@ -82,6 +83,7 @@ namespace p3d {
 					fprintf(stderr, "AudioManager: capturing the mix to %s - float32, %u channels, %u Hz\n", path, channels, device->sampleRate);
 			}
 			if (capture != NULL) { fwrite(s, sizeof(f32), (size_t)frames * channels, capture); fflush(capture); }
+#endif
 		}
 	}
 
