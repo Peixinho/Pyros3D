@@ -157,7 +157,14 @@ namespace p3d {
             return;
         }
 
+#ifdef EMSCRIPTEN
+        // (the page gives the canvas its size, in the screen's own pixels: told to allow for them too, SDL multiplies that
+        // size by the display's scale each time it is handed over - every frame. At 125 % a canvas of 20500 pixels, at a
+        // browser's zoom of 90 % one of 9 by 0)
+        uint32 type = 0;
+#else
         uint32 type = SDL_WINDOW_ALLOW_HIGHDPI;
+#endif
         if (windowType & WindowType::Fullscreen) type |= SDL_WINDOW_FULLSCREEN;
         if (windowType & WindowType::None) type |= SDL_WINDOW_BORDERLESS;
         if (windowType & WindowType::Resize) type |= SDL_WINDOW_RESIZABLE;
