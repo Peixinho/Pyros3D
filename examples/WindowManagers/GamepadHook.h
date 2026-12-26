@@ -215,6 +215,7 @@ namespace PyrosJoystick {
 		SDL_HapticEffect def;
 		Sint16 sent = 0;
 		Uint32 lastRun = 0;
+		int settle = 30; Uint32 settleAt = 0;     // (its axes read again over the first three seconds: Pump)
 	};
 	// The forces go out on a thread of their own: a wheel's effect is changed over USB, and the call waits for it - most of
 	// a millisecond of every frame on the game's thread. The game leaves the newest level here; the thread sends it.
@@ -433,6 +434,21 @@ namespace PyrosJoystick {
 	inline void Pump()
 	{
 		State &s = Get();
+		// (where a new device's axes rest: SDL has it with the first report, a moment after the device is opened, and sends no
+		// event for it - a trigger at rest read 0, half way down, until it was moved. Asked for again over its first seconds)
+		for (int i = 0; i < (int)p3d::InputManager::MaxJoysticks; i++)
+		{
+			Device &d = s.dev[i];
+			if (d.stick == NULL || d.settle == 0) continue;
+			const Uint32 now = SDL_GetTicks();
+			if (now - d.settleAt < 100) continue;
+			d.settleAt = now; d.settle--;
+			for (int a = 0; a < SDL_JoystickNumAxes(d.stick) && a < (int)p3d::InputManager::MaxJoystickAxes; a++)
+			{
+				const Sint16 v = SDL_JoystickGetAxis(d.stick, a);
+				p3d::InputManager::SetJoystickAxis((p3d::uint32)i, (p3d::uint32)a, v < 0 ? (p3d::f32)v / 32768.f : (p3d::f32)v / 32767.f);
+			}
+		}
 		bool any = false;
 		for (int i = 0; i < (int)p3d::InputManager::MaxJoysticks; i++)
 		{
