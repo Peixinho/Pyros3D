@@ -42,6 +42,10 @@ cmake --build build_web_player --target PyrosPlayer
   The page wakes the audio output on every touch until it is running, and
   asks an iPhone to play it whatever the ring/silent switch says (Safari
   16.4 and later; before that, a silenced phone is a silent game).
+- `httpRequest(address [, body [, type]])` asks the page's own site something (a
+  GET, or with a body a POST) and gives a number, nil outside a browser;
+  `httpAnswer(number)`, each frame after, is nil until the answer is there, then
+  its status (0: none came) and its text, once.
 - `store.read(name)` / `store.write(name, text)` - a game's own small files
   on a desktop - keep each name in the browser's local storage, so a best
   score is still there on the next visit (on that device, in that browser).

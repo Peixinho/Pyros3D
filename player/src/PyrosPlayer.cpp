@@ -1,5 +1,19 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+// (httpRequest / httpAnswer below: the page's own fetch, each answer kept until the script takes it)
+EM_JS(int, pyrosHttpAsk, (const char* url, const char* body, const char* type), {
+	const H = Module.pyrosHttp || (Module.pyrosHttp = { last: 0, got: new Map() });
+	let at;
+	try { at = new URL(UTF8ToString(url), location.href); } catch (e) { return 0; }
+	if (at.origin !== location.origin) return 0;
+	const id = ++H.last, stop = new AbortController(), late = setTimeout(() => stop.abort(), 30000);
+	const o = { cache: "no-store", credentials: "same-origin", signal: stop.signal };
+	if (body) { o.method = "POST"; o.body = UTF8ToString(body); o.headers = { "Content-Type": UTF8ToString(type) }; }
+	fetch(at.href, o).then(async (r) => H.got.set(id, [r.status, await r.text()])).catch(() => H.got.set(id, [0, ""])).finally(() => clearTimeout(late));
+	return id;
+});
+EM_JS(int, pyrosHttpStatus, (int id), { const g = Module.pyrosHttp && Module.pyrosHttp.got.get(id); return g ? g[0] : -1; });
+EM_JS(char*, pyrosHttpText, (int id), { const g = Module.pyrosHttp.got.get(id); Module.pyrosHttp.got.delete(id); return stringToNewUTF8(g[1]); });
 #endif
 #include <ctime>
 #include <sys/stat.h>
@@ -544,6 +558,33 @@ end
 		echo(std::string("ERROR: openUrl - ") + SDL_GetError());
 #endif
 		return false;
+	});
+	// httpRequest(address [, body [, type]]): a page's game asks its own server something - a GET, or with a body a POST
+	// (type: its Content-Type, JSON when not said). A number back at once, or nil where there is no way to ask (not in a
+	// browser); httpAnswer(number), each frame after: nil until it is there, then the status (0: no answer) and the text,
+	// once. The page's own site only - "/scores.json", "save" - with the sign-in the page has.
+	lua.set_function("httpRequest", [](const std::string &url, sol::optional<std::string> body, sol::optional<std::string> type, sol::this_state ts) -> sol::object {
+		sol::state_view L(ts);
+#if defined(__EMSCRIPTEN__)
+		const int n = pyrosHttpAsk(url.c_str(), body ? body->c_str() : nullptr, type ? type->c_str() : "application/json");
+		if (n > 0) return sol::make_object(L, n);
+		echo("ERROR: httpRequest - only an address of the page's own site");
+#endif
+		return sol::make_object(L, sol::lua_nil);
+	});
+	lua.set_function("httpAnswer", [](const int id, sol::this_state ts) -> std::tuple<sol::object, sol::object> {
+		sol::state_view L(ts);
+#if defined(__EMSCRIPTEN__)
+		const int status = pyrosHttpStatus(id);
+		if (status >= 0)
+		{
+			char* text = pyrosHttpText(id);
+			const std::string out(text ? text : "");
+			free(text);
+			return std::make_tuple(sol::make_object(L, status), sol::make_object(L, out));
+		}
+#endif
+		return std::make_tuple(sol::make_object(L, sol::lua_nil), sol::make_object(L, sol::lua_nil));
 	});
 	lua.set_function("setFullscreen", [this](bool on) {
 #if defined(__EMSCRIPTEN__)
