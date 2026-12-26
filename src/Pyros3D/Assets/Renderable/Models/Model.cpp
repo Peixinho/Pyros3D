@@ -39,6 +39,7 @@ namespace p3d {
 		if (tBitangent.size() > 0) Vertex->AddAttribute("aBitangent", Buffer::Attribute::Type::Vec3, &tBitangent[0], tBitangent.size());
 		if (tBonesID.size() > 0) Vertex->AddAttribute("aBonesID", Buffer::Attribute::Type::Vec4, &tBonesID[0], tBonesID.size());
 		if (tBonesWeight.size() > 0) Vertex->AddAttribute("aBonesWeight", Buffer::Attribute::Type::Vec4, &tBonesWeight[0], tBonesWeight.size());
+		Vertex->sentOnce = true;
 		Attributes.push_back(Vertex);
 	}
 
@@ -575,6 +576,9 @@ namespace p3d {
 				}
 			}
 			Triangles += (uint32)(out->index.size() / 3);
+			// (made a vertex at a time: up to twice the room taken)
+			for (std::vector<Vec3>* v : { &out->tVertex, &out->tNormal, &out->tTangent, &out->tBitangent }) v->shrink_to_fit();
+			out->tTexcoord.shrink_to_fit(); out->tBonesID.shrink_to_fit(); out->tBonesWeight.shrink_to_fit(); out->index.shrink_to_fit();
 			if (upload) { out->CreateBuffers(); out->SendBuffers(); }
 			Geometries.push_back(out);
 		}

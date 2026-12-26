@@ -87,6 +87,17 @@ endif()
 if (EMSCRIPTEN)
 	pyros_emscripten_apply_compile(PyrosPlayer)
 	pyros_emscripten_apply_link_no_shell(PyrosPlayer)
+	# Small blocks in areas of their own (src/web_heap.c), made of emscripten's own dlmalloc a second time.
+	set(PYROS_DLMALLOC_C "${EMSCRIPTEN_ROOT_PATH}/system/lib/dlmalloc.c")
+	if (EXISTS "${PYROS_DLMALLOC_C}")
+		target_sources(PyrosPlayer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/web_heap.c)
+		set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/web_heap.c PROPERTIES
+			COMPILE_DEFINITIONS "PYROS_DLMALLOC_C=\"${PYROS_DLMALLOC_C}\"" COMPILE_OPTIONS "-O3;-w")
+		target_compile_definitions(PyrosPlayer PRIVATE PYROS_WEB_HEAP)
+		message(STATUS "Pyros3D: the browser player's small blocks kept apart (web_heap.c)")
+	else()
+		message(WARNING "Pyros3D: no ${PYROS_DLMALLOC_C}: the browser player with one heap")
+	endif()
 	target_link_options(PyrosPlayer PRIVATE
 		# A desktop thread has 8 MB of stack and the engine is written for
 		# it (scene loading recurses); emscripten's default is 64 KB.

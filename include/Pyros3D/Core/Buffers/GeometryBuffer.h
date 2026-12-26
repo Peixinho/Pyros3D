@@ -98,6 +98,10 @@ namespace p3d {
 		// The bytes, kept on the CPU: the renderer makes its own GPU copy of them (no GPU buffer is made here), and
 		// Map() gives this memory
 		std::vector<uchar> CpuData;
+		// Its bytes not kept, now or as it is written: only that it changed. For one nobody reads - its owner has the same bytes
+		// and the renderer takes them from there (an instanced component's transforms, a geometry's triangles)
+		void KeepNoBytes() { keepsNone = true; std::vector<uchar>().swap(CpuData); }
+		bool keepsNone = false;
 		// Changes with them: what the renderer keeps on the GPU of a geometry is made again when it moves (a sprite
 		// animating writes its quads into the same buffer each frame, its handles unchanged)
 		uint32 cpuRevision = 0;

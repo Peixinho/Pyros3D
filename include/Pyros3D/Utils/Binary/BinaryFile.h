@@ -32,7 +32,11 @@ namespace p3d {
 			switch (o)
 			{
 			case 'r':
+#if defined(ANDROID)
 				opened = file->Open(filename, false);
+#else
+				opened = file->OpenToRead(filename);     // (this only ever reads on)
+#endif
 				break;
 			case 'w':
 			default:

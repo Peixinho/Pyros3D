@@ -233,9 +233,18 @@ namespace p3d {
 				+ " names:" + names + ")");
 			return;
 		}
+		// (a vertex's attribute: from the attribute's own copy, or - a model's, laid out and its copies let go - the buffer)
+		const auto at = [&](const int32 buffer, const int32 attribute, const uint32 v) -> const uchar*
+		{
+			AttributeArray* aa = rc->Geometry->Attributes[buffer]; VertexAttribute* va = aa->Attributes[attribute];
+			if (!va->Data.empty()) return &va->Data[(size_t)v * va->byteSize];
+			AttributeBuffer* ab = dynamic_cast<AttributeBuffer*>(aa);
+			if (!ab || !ab->Buffer || ab->BufferOffset == 0 || ab->Buffer->CpuData.size() < ((size_t)v + 1) * ab->BufferOffset) return NULL;
+			return &ab->Buffer->CpuData[(size_t)v * ab->BufferOffset + va->Offset];
+		};
 		// The attributes keep no copy of their own (a mesh laid out on a loader thread, or nothing
 		// drawing at all - GeometryBuffer::SetHeadless): nothing to project onto.
-		if (rc->Geometry->Attributes[bPosition]->Attributes[aPosition]->Data.empty() || rc->Geometry->Attributes[bNormal]->Attributes[aNormal]->Data.empty())
+		if (!at(bPosition, aPosition, 0) || !at(bNormal, aNormal, 0))
 			return;
 		// Same for the skinned path: haveBones is set by finding EITHER of the
 		// two bone attributes, so finding only one left the other at -1.
@@ -244,7 +253,7 @@ namespace p3d {
 			echo("WARNING: DecalGeometry - target mesh has only half its bone attributes; decal built unskinned");
 			haveBones = false;
 		}
-		if (haveBones && (rc->Geometry->Attributes[bBonesID]->Attributes[aBonesID]->Data.empty() || rc->Geometry->Attributes[bBonesWeight]->Attributes[aBonesWeight]->Data.empty()))
+		if (haveBones && (!at(bBonesID, aBonesID, 0) || !at(bBonesWeight, aBonesWeight, 0)))
 			haveBones = false;
 
 		for (uint32 i = 0; i < rc->Geometry->GetIndexData().size(); i += 3)
@@ -252,16 +261,16 @@ namespace p3d {
 			// (one triangle at a time: kept from the last one, its pieces - already carried into the
 			// target's space and lifted off it - were clipped again against the box and added again)
 			vertices.clear();
-			Vec3 v0 = iCubeMatrix * *(Vec3*)(&rc->Geometry->Attributes[bPosition]->Attributes[aPosition]->Data[rc->Geometry->GetIndexData()[i] * sizeof(Vec3)]);
-			Vec3 n0 = *(Vec3*)(&rc->Geometry->Attributes[bNormal]->Attributes[aNormal]->Data[rc->Geometry->GetIndexData()[i] * sizeof(Vec3)]);
+			Vec3 v0 = iCubeMatrix * *(Vec3*)at(bPosition, aPosition, rc->Geometry->GetIndexData()[i]);
+			Vec3 n0 = *(Vec3*)at(bNormal, aNormal, rc->Geometry->GetIndexData()[i]);
 			Vec2 uv0 = Vec2(0, 0);
 
-			Vec3 v1 = iCubeMatrix * *(Vec3*)(&rc->Geometry->Attributes[bPosition]->Attributes[aPosition]->Data[rc->Geometry->GetIndexData()[i + 1] * sizeof(Vec3)]);
-			Vec3 n1 = *(Vec3*)(&rc->Geometry->Attributes[bNormal]->Attributes[aNormal]->Data[rc->Geometry->GetIndexData()[i + 1] * sizeof(Vec3)]);
+			Vec3 v1 = iCubeMatrix * *(Vec3*)at(bPosition, aPosition, rc->Geometry->GetIndexData()[i + 1]);
+			Vec3 n1 = *(Vec3*)at(bNormal, aNormal, rc->Geometry->GetIndexData()[i + 1]);
 			Vec2 uv1 = Vec2(0, 0);
 
-			Vec3 v2 = iCubeMatrix * *(Vec3*)(&rc->Geometry->Attributes[bPosition]->Attributes[aPosition]->Data[rc->Geometry->GetIndexData()[i + 2] * sizeof(Vec3)]);
-			Vec3 n2 = *(Vec3*)(&rc->Geometry->Attributes[bNormal]->Attributes[aNormal]->Data[rc->Geometry->GetIndexData()[i + 2] * sizeof(Vec3)]);
+			Vec3 v2 = iCubeMatrix * *(Vec3*)at(bPosition, aPosition, rc->Geometry->GetIndexData()[i + 2]);
+			Vec3 n2 = *(Vec3*)at(bNormal, aNormal, rc->Geometry->GetIndexData()[i + 2]);
 			Vec2 uv2 = Vec2(0, 0);
 
 			// A face seen edge-on by the decal's box (its own normal more than ~70 degrees off the
@@ -275,16 +284,16 @@ namespace p3d {
 
 			if (haveBones)
 			{
-				Vec4 boneID0 = *(Vec4*)(&rc->Geometry->Attributes[bBonesID]->Attributes[aBonesID]->Data[rc->Geometry->GetIndexData()[i] * sizeof(Vec4)]);
-				Vec4 boneWeight0 = *(Vec4*)(&rc->Geometry->Attributes[bBonesWeight]->Attributes[aBonesWeight]->Data[rc->Geometry->GetIndexData()[i] * sizeof(Vec4)]);
+				Vec4 boneID0 = *(Vec4*)at(bBonesID, aBonesID, rc->Geometry->GetIndexData()[i]);
+				Vec4 boneWeight0 = *(Vec4*)at(bBonesWeight, aBonesWeight, rc->Geometry->GetIndexData()[i]);
 				vertices.push_back(DecalVertex(v0, n0, uv0, boneID0, boneWeight0));
 
-				Vec4 boneID1 = *(Vec4*)(&rc->Geometry->Attributes[bBonesID]->Attributes[aBonesID]->Data[rc->Geometry->GetIndexData()[i + 1] * sizeof(Vec4)]);
-				Vec4 boneWeight1 = *(Vec4*)(&rc->Geometry->Attributes[bBonesWeight]->Attributes[aBonesWeight]->Data[rc->Geometry->GetIndexData()[i + 1] * sizeof(Vec4)]);
+				Vec4 boneID1 = *(Vec4*)at(bBonesID, aBonesID, rc->Geometry->GetIndexData()[i + 1]);
+				Vec4 boneWeight1 = *(Vec4*)at(bBonesWeight, aBonesWeight, rc->Geometry->GetIndexData()[i + 1]);
 				vertices.push_back(DecalVertex(v1, n1, uv1, boneID1, boneWeight1));
 
-				Vec4 boneID2 = *(Vec4*)(&rc->Geometry->Attributes[bBonesID]->Attributes[aBonesID]->Data[rc->Geometry->GetIndexData()[i + 2] * sizeof(Vec4)]);
-				Vec4 boneWeight2 = *(Vec4*)(&rc->Geometry->Attributes[bBonesWeight]->Attributes[aBonesWeight]->Data[rc->Geometry->GetIndexData()[i + 2] * sizeof(Vec4)]);
+				Vec4 boneID2 = *(Vec4*)at(bBonesID, aBonesID, rc->Geometry->GetIndexData()[i + 2]);
+				Vec4 boneWeight2 = *(Vec4*)at(bBonesWeight, aBonesWeight, rc->Geometry->GetIndexData()[i + 2]);
 				vertices.push_back(DecalVertex(v2, n2, uv2, boneID2, boneWeight2));
 			}
 			else {

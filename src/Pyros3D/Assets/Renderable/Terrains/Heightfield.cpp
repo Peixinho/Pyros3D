@@ -538,6 +538,10 @@ namespace p3d {
 				geometry->buffersRevision++;
 			}
 			else geometry->SendBuffers();
+			// (all in the laid-out buffer: what it was made from goes, but where the vertices are)
+			std::vector<Vec3>().swap(geometry->tNormal); std::vector<Vec3>().swap(geometry->tTangent); std::vector<Vec3>().swap(geometry->tBitangent);
+			std::vector<Vec2>().swap(geometry->tTexcoord);
+			if (!geometry->index.empty() && geometry->IndexBuffer) geometry->IndexBuffer->KeepNoBytes();
 			minBounds = Vec3(0.f, data ? data->minHeight : 0.f, 0.f);
 			maxBounds = Vec3(data ? data->size : 0.f, data ? data->maxHeight : 0.f, data ? data->size : 0.f);
 			BoundingSphereCenter = (minBounds + maxBounds) * 0.5f;

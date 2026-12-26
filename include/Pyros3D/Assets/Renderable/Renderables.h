@@ -198,6 +198,11 @@ namespace p3d {
 		// attribute in the order added, `count` of them): SendBuffer() then sends that as it is.
 		// For a mesh made on a loader thread - its attributes are added with no data of their own.
 		uint32 packedCount = 0;
+		// Once sent, the attributes' own copies are let go: the laid-out buffer has every byte of them (a model's - each vertex was
+		// kept three times: its arrays, these, the buffer). For who makes it, where nobody reads an attribute's Data after.
+		bool sentOnce = false;
+		// Its buffer keeps no bytes: who made it has them, and is who is asked (GeometryBuffer::KeepNoBytes)
+		bool bytesElsewhere = false;
 		void SetPacked(std::vector<uchar> &&packed, const uint32 count) { Data = std::move(packed); packedCount = count; }
 
 		AttributeBuffer() : attributeSize(0), Buffer(NULL) {}
@@ -241,6 +246,12 @@ namespace p3d {
 			// Already laid out (SetPacked: by whoever made the mesh, on its own thread)?
 			if (!(packedCount == count && Data.size() == (size_t)BufferOffset * count))
 			{
+				// (sent again, the copies let go the first time: what was laid out is what there is)
+				if (sentOnce && Buffer && count && Buffer->CpuData.size() == (size_t)BufferOffset * count)
+				{
+					bool gone = false; for (VertexAttribute* a : Attributes) gone = gone || a->Data.empty();
+					if (gone) { packedCount = 0; return; }
+				}
 				// Resize Data
 				Data.resize(BufferOffset*count);
 				// Run through attributes data            
@@ -261,6 +272,8 @@ namespace p3d {
 			// Send Buffer: handed over, not copied again (and not kept here: it was only ever read to be sent)
 			Buffer->InitOwned(std::move(Data));
 			Data.clear();
+			if (bytesElsewhere) Buffer->KeepNoBytes();
+			if (sentOnce) for (VertexAttribute* a : Attributes) std::vector<uchar>().swap(a->Data);
 		}
 
 		virtual void Dispose()
@@ -334,6 +347,7 @@ namespace p3d {
 		{
 			// create and send index buffer
 			IndexBuffer = new GeometryBuffer(Buffer::Type::Index, Buffer::Draw::Static);
+			IndexBuffer->KeepNoBytes();     // (`index` has them: the renderer reads that)
 			IndexBuffer->Init(&index[0], sizeof(__INDEX_C_TYPE__)*index.size());
 
 			// send attribute buffers

@@ -55,7 +55,13 @@ static PyrosPlayer* webGame = NULL;
 // The memory in use, in MB: what the module has taken from the browser never goes back, so its size says only the most it
 // ever was. For the page: Module._pyrosMemoryUsed()
 #include <malloc.h>
+#ifdef PYROS_WEB_HEAP
+// (web_heap.c: the small blocks' areas are the first heap's blocks - counted by what is in them)
+extern "C" size_t pyrosSmallAreas(); extern "C" size_t pyrosSmallUsed();
+extern "C" EMSCRIPTEN_KEEPALIVE double pyrosMemoryUsed() { return ((double)(size_t)mallinfo().uordblks - (double)pyrosSmallAreas() + (double)pyrosSmallUsed()) / 1048576.0; }
+#else
 extern "C" EMSCRIPTEN_KEEPALIVE double pyrosMemoryUsed() { return (double)(size_t)mallinfo().uordblks / 1048576.0; }
+#endif
 static void WebFrame()
 {
 	if (!webGame->IsRunning()) { emscripten_cancel_main_loop(); return; }

@@ -6516,12 +6516,13 @@ namespace p3d {
 		{
 			std::lock_guard<std::mutex> lock(g_sidedGuard);
 			std::map<SidedKey, std::shared_ptr<const std::vector<uint32> > >::iterator f = g_sided.find(key);
-			if (f != g_sided.end()) return f->second;
+			if (f != g_sided.end() && f->second) return f->second;     // (one let go once uploaded - SidedFor - worked out again)
 		}
 		std::shared_ptr<std::vector<uint32> > made = std::make_shared<std::vector<uint32> >();
 		{
 			PYROS_PROFILE_SCOPE("R.SidedFor");
 			if (!BuildSided(g, *made)) made->clear();
+			made->shrink_to_fit();
 		}
 		std::lock_guard<std::mutex> lock(g_sidedGuard);
 		// (an older revision of the same geometry, or a freed one's at its address: no longer asked for)
@@ -6555,6 +6556,16 @@ namespace p3d {
 		{
 			gfx::BufferDesc cb; cb.size = pieces.size() * sizeof(uint32); cb.usage = gfx::BufIndex; cb.debugName = "Renderer.Chunked (sided)";
 			m->sidedChunked = device->CreateBuffer(cb, pieces.data());
+		}
+		// (kept for the other renderers that will upload it. Where every one there is shares this one's meshes, nobody will: let
+		// go, its place kept so that it is not worked out ahead a second time - 190 MB of a circuit's trees)
+		bool others = false;
+		for (SceneRenderer* r : Live()) if (r != this && r->shareFrom != this) others = true;
+		if (!others)
+		{
+			std::lock_guard<std::mutex> lock(g_sidedGuard);
+			std::map<SidedKey, std::shared_ptr<const std::vector<uint32> > >::iterator f = g_sided.find(SidedKey{ g, g->GetInstanceID(), m->revision });
+			if (f != g_sided.end()) f->second.reset();
 		}
 		return true;
 	}

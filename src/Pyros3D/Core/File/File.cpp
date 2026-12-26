@@ -7,13 +7,54 @@
 //============================================================================
 
 #include <Pyros3D/Core/File/File.h>
+#include <algorithm>
 
 namespace p3d {
 
 #if !defined(ANDROID)
+	bool File::OpenToRead(const std::string &filename)
+	{
+		opened = false; streamed = true; windowAt = 0; positionStream = 0; size = 0;
+		data.clear();
+		file = fopen(filename.c_str(), "rb");
+		long sz = -1;
+		if (file != NULL && fseek(file, 0, SEEK_END) == 0) sz = ftell(file);
+		if (sz < 0 || fseek(file, 0, SEEK_SET) != 0)
+		{
+			if (file != NULL) fclose(file);
+			file = NULL;
+			echo("Error: Couldn't Open File: " + filename);
+			return false;
+		}
+		size = (uint32)sz;
+		opened = true;
+		return true;
+	}
+
+	bool File::ReadStreamed(char* to, size_t n)
+	{
+		static const size_t kWindow = 1 << 20;
+		while (n > 0)
+		{
+			if (windowAt < data.size())
+			{
+				const size_t k = std::min(n, data.size() - windowAt);
+				memcpy(to, &data[windowAt], k); windowAt += k; to += k; n -= k;
+				continue;
+			}
+			// (more than a window's worth: straight to where it goes)
+			if (n >= kWindow) { const size_t k = fread(to, 1, n, file); if (k == 0) return false; to += k; n -= k; continue; }
+			data.resize(kWindow); windowAt = 0;
+			data.resize(fread(&data[0], 1, kWindow, file));
+			if (data.empty()) return false;
+		}
+		return true;
+	}
+
 	bool File::Open(const std::string &filename, bool write)
 	{
 		opened = false;
+		streamed = false;
 		data.clear();
 		positionStream = 0;
 		file = fopen(filename.c_str(), (write ? "wb" : "rb"));
@@ -75,6 +116,12 @@ namespace p3d {
 	{
 		if (!opened || size == 0)
 			return;
+		if (streamed)
+		{
+			if ((uint64)positionStream + size > this->size || !ReadStreamed((char*)src, size)) { echo("ERROR: File::Read past end of file"); return; }
+			positionStream += size;
+			return;
+		}
 		if (positionStream + (uint32)size > (uint32)data.size())
 		{
 			echo("ERROR: File::Read past end of buffer");
@@ -94,11 +141,12 @@ namespace p3d {
 	{
 		if (opened)
 			positionStream = 0;
+		if (opened && streamed) { data.clear(); windowAt = 0; fseek(file, 0, SEEK_SET); }
 	}
 
 	const uint32 File::Size() const
 	{
-		return (uint32)data.size();
+		return streamed ? size : (uint32)data.size();
 	}
 
 	std::vector<uchar> &File::GetData()

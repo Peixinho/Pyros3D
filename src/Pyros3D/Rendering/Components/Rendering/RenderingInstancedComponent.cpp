@@ -65,6 +65,7 @@ namespace p3d {
 		this->transform.resize(nrInstances);
 		transform_buffer = new AttributeBuffer(Buffer::Type::Attribute, Buffer::Draw::Stream);
 		transform_buffer->AddAttribute("aInstancedTransform", Buffer::Attribute::Type::Matrix, &transform[0], transform.size(), 1);
+		transform_buffer->sentOnce = transform_buffer->bytesElsewhere = true;
 		transform_buffer->SendBuffer();
 		AddBuffer(transform_buffer);
 		color_buffer = NULL;
@@ -75,6 +76,7 @@ namespace p3d {
 		this->transform.resize(nrInstances);
 		transform_buffer = new AttributeBuffer(Buffer::Type::Attribute, Buffer::Draw::Stream);
 		transform_buffer->AddAttribute("aInstancedTransform", Buffer::Attribute::Type::Matrix, &transform[0], transform.size(), 1);
+		transform_buffer->sentOnce = transform_buffer->bytesElsewhere = true;
 		transform_buffer->SendBuffer();
 		AddBuffer(transform_buffer);
 		color_buffer = NULL;
@@ -102,6 +104,7 @@ namespace p3d {
 		transform_buffer = new AttributeBuffer(Buffer::Type::Attribute, Buffer::Draw::Static);
 		transform_buffer->AddAttribute("aInstancedTransform", Buffer::Attribute::Type::Matrix, NULL, (uint32)transform.size(), 1);
 		transform_buffer->SetPacked(std::move(bytes), (uint32)transform.size());
+		transform_buffer->sentOnce = transform_buffer->bytesElsewhere = true;
 		transform_buffer->SendBuffer();
 		AddBuffer(transform_buffer);
 		color_buffer = NULL;
@@ -113,6 +116,7 @@ namespace p3d {
 			color_buffer = new AttributeBuffer(Buffer::Type::Attribute, Buffer::Draw::Static);
 			color_buffer->AddAttribute("aInstancedColor", Buffer::Attribute::Type::Vec4, NULL, (uint32)instanceColor.size(), 1);
 			color_buffer->SetPacked(std::move(tintBytes), (uint32)instanceColor.size());
+			color_buffer->sentOnce = color_buffer->bytesElsewhere = true;
 			color_buffer->SendBuffer();
 			AddBuffer(color_buffer);
 		}
@@ -132,6 +136,7 @@ namespace p3d {
 		transform_buffer = new AttributeBuffer(Buffer::Type::Attribute, Buffer::Draw::Static);
 		transform_buffer->AddAttribute("aInstancedTransform", Buffer::Attribute::Type::Matrix, NULL, n, 1);
 		transform_buffer->SetPacked(std::vector<uchar>((size_t)n * sizeof(Matrix), 0), n);
+		transform_buffer->sentOnce = transform_buffer->bytesElsewhere = true;
 		transform_buffer->SendBuffer();
 		AddBuffer(transform_buffer);
 		if (color_buffer != NULL)
@@ -146,6 +151,7 @@ namespace p3d {
 			color_buffer = new AttributeBuffer(Buffer::Type::Attribute, Buffer::Draw::Static);
 			color_buffer->AddAttribute("aInstancedColor", Buffer::Attribute::Type::Vec4, NULL, n, 1);
 			color_buffer->SetPacked(std::vector<uchar>((size_t)n * sizeof(Vec4), 0), n);
+			color_buffer->sentOnce = color_buffer->bytesElsewhere = true;
 			color_buffer->SendBuffer();
 			AddBuffer(color_buffer);
 		}
@@ -160,6 +166,7 @@ namespace p3d {
 		instanceColor.resize(nrInstances, Vec4(1.f, 1.f, 1.f, 1.f));
 		color_buffer = new AttributeBuffer(Buffer::Type::Attribute, Buffer::Draw::Stream);
 		color_buffer->AddAttribute("aInstancedColor", Buffer::Attribute::Type::Vec4, &instanceColor[0], instanceColor.size(), 1);
+		color_buffer->sentOnce = color_buffer->bytesElsewhere = true;
 		color_buffer->SendBuffer();
 		AddBuffer(color_buffer);
 	}
