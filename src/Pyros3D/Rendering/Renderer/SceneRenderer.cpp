@@ -6560,6 +6560,12 @@ namespace p3d {
 		return left;
 	}
 
+	void SceneRenderer::ForgetPreparedMeshes()
+	{
+		std::lock_guard<std::mutex> lock(g_sidedGuard);
+		g_sided.clear();
+	}
+
 	// (by address alone: the buffers may be gone)
 	void SceneRenderer::ForgetBuffers(IGeometry* g, MeshGpu &m)
 	{
@@ -7073,6 +7079,7 @@ namespace p3d {
 		// renderer of its own inside this frame; not from that renderer's own frames, nor a probe's)
 		{
 			static bool baking = false;
+			if (!baking) ImpostorBank::LetPicturesGo();
 			if (!baking && ImpostorBank::AnyPending())
 			{
 				baking = true;

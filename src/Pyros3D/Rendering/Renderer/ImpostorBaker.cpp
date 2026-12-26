@@ -5,6 +5,7 @@
 //============================================================================
 
 #include <Pyros3D/Rendering/Renderer/ImpostorBaker.h>
+#include <atomic>
 #include <Pyros3D/Rendering/Renderer/SceneRenderer.h>
 #include <Pyros3D/Utils/Bindings/PyrosEmbind.h>
 #include <Pyros3D/Rendering/Device/RenderDevice.h>
@@ -385,6 +386,14 @@ namespace p3d {
 		std::mutex bankMutex;
 		std::map<std::string, BankItem> bankItems;     // (by MaterialKey: the model and the material's values)
 		std::vector<std::string> bankQueue;
+		// (made: its two pictures, whether they are in their files yet, the frames since)
+		struct InMemory { std::weak_ptr<Texture> albedo, normal; std::shared_ptr<std::atomic<bool> > written; uint32 frames = 0; };
+		std::vector<InMemory> bankInMemory;
+		void NoteInMemory(const ImpostorBank::Entry &e, const std::shared_ptr<std::atomic<bool> > &written)
+		{
+			InMemory m; m.albedo = e.albedo; m.normal = e.normal; m.written = written;
+			bankInMemory.push_back(m);
+		}
 		// What an impostor of the model looks like through this material: its colour, maps and shine - not which object it
 		// is (ten thousand teapots of one grey, each its own material, are one impostor)
 		std::string MaterialKey(const std::string &path, const std::shared_ptr<IMaterial> &material)
@@ -574,7 +583,7 @@ namespace p3d {
 			std::shared_ptr<OctahedralImpostorBake> b = i->second.reading.get();
 			i->second.reading = std::shared_future<std::shared_ptr<OctahedralImpostorBake> >();
 			// (read: its textures made from its pixels; unreadable, baked again)
-			if (b && MakeEntry(i->second.entry, i->second.base, b->radius, b->centre, b->frames, material, b.get())) i->second.state = 1;
+			if (b && MakeEntry(i->second.entry, i->second.base, b->radius, b->centre, b->frames, material, b.get())) { i->second.state = 1; NoteInMemory(i->second.entry, std::make_shared<std::atomic<bool> >(true)); }
 			else { i->second.state = 0; bankQueue.push_back(key); }
 		}
 		return i->second.state == 1 ? &i->second.entry : nullptr;
@@ -684,6 +693,7 @@ namespace p3d {
 			job.ms += spent; job.worst = std::max(job.worst, spent);
 		}
 		ImpostorBank::Entry entry;
+		std::shared_ptr<std::atomic<bool> > written = std::make_shared<std::atomic<bool> >(false);
 		if (ok)
 		{
 			const std::string base = BankKey(job.path, job.key);
@@ -695,9 +705,9 @@ namespace p3d {
 				// (written to the cache on a thread of its own: the PNGs' encoding was a quarter of a second each, in the
 				// frame; the .txt last, so a cache read never finds the description without its pictures)
 				std::shared_ptr<OctahedralImpostorBake> keep = std::make_shared<OctahedralImpostorBake>(job.bake);
-				std::thread([keep, base, A]() {
+				std::thread([keep, base, A, written]() {
 					if (PaintableImage::WritePNG(base + "_albedo.png", A, A, 4, keep->albedo.data()) && PaintableImage::WritePNG(base + "_normal.png", A, A, 4, keep->normals.data()))
-					{ std::ofstream o(base + ".txt"); o << keep->radius << " " << keep->centre << " " << keep->frames << "\n"; }
+					{ std::ofstream o(base + ".txt"); o << keep->radius << " " << keep->centre << " " << keep->frames << "\n"; written->store(true); }
 				}).detach();
 			}
 		}
@@ -707,7 +717,34 @@ namespace p3d {
 		bankQueue.erase(std::remove(bankQueue.begin(), bankQueue.end(), job.key), bankQueue.end());
 		BankItem &item = bankItems[job.key];
 		item.state = ok ? 1 : 2;
-		if (ok) item.entry = entry;
+		if (ok) { item.entry = entry; NoteInMemory(entry, written); }
 		job = BankJob();
+	}
+
+	void ImpostorBank::LetPicturesGo()
+	{
+		std::lock_guard<std::mutex> l(bankMutex);
+		for (size_t i = 0; i < bankInMemory.size(); )
+		{
+			InMemory &m = bankInMemory[i];
+			std::shared_ptr<Texture> a = m.albedo.lock(), n = m.normal.lock();
+			// (a few seconds: it is asked for when it is in view, and sent to the GPU as it is first drawn)
+			if (a && n && (++m.frames < 240 || !m.written->load())) { i++; continue; }
+			if (a && n) { a->KeepInFile(); n->KeepInFile(); }
+			bankInMemory[i] = bankInMemory.back(); bankInMemory.pop_back();
+		}
+	}
+
+	void ImpostorBank::ForgetUnused()
+	{
+		std::map<std::string, BankItem> gone;     // (freed last, the lock let go)
+		std::lock_guard<std::mutex> l(bankMutex);
+		for (std::map<std::string, BankItem>::iterator i = bankItems.begin(); i != bankItems.end(); )
+		{
+			const bool baking = bankJob.active && bankJob.key == i->first, drawn = i->second.state == 1 && i->second.entry.material.use_count() > 1;
+			if (baking || drawn || i->second.state == 2) { ++i; continue; }
+			bankQueue.erase(std::remove(bankQueue.begin(), bankQueue.end(), i->first), bankQueue.end());
+			gone.insert(*i); i = bankItems.erase(i);
+		}
 	}
 };

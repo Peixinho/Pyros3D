@@ -69,6 +69,11 @@ namespace p3d {
 		// (a renderer, at the start of its frame: what was asked for baked - one model a call - with a renderer of its own)
 		static void BakePending(gfx::Device* device, std::unique_ptr<SceneRenderer> &renderer);
 		static bool AnyPending();
+		// (each frame: the pictures of those made a while ago, on the GPU and in the cache by now, not kept in memory too -
+		// 18 MB an impostor)
+		static void LetPicturesGo();
+		// Those nothing draws any more, forgotten - by a scene being left. Asked for again, they come from the cache.
+		static void ForgetUnused();
 	};
 };
 

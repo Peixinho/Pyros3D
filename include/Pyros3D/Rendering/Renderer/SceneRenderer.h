@@ -946,6 +946,8 @@ namespace p3d {
 		bool ViewMipsMade() const { return viewMipsMade; }
 		// every two-sided mesh of the scene worked out ahead, within budgetMs: how many are still to do (SceneRenderer.cpp)
 		static size_t PrepareMeshes(SceneGraph* scene, const f64 budgetMs);
+		// The lists it made, let go of - by a scene being left, its geometries gone
+		static void ForgetPreparedMeshes();
 	private:
 		bool secondaryView = false;
 		gfx::Pipeline viewMipPipeline; gfx::Format viewMipFormat = gfx::Format::Unknown;

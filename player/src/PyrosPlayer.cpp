@@ -27,6 +27,7 @@
 #include <Pyros3D/Assets/Renderable/Terrains/TerrainEditor.h>
 #include <Pyros3D/Utils/Jobs/JobSystem.h>
 #include <Pyros3D/Assets/AssetPreload.h>
+#include <Pyros3D/Rendering/Renderer/ImpostorBaker.h>
 #include <Pyros3D/Utils/Profiler/FrameProfiler.h>
 #include "PyrosPlayer.h"
 #include <Pyros3D/Rendering/ColourSpace.h>
@@ -1233,6 +1234,10 @@ void PyrosPlayer::UnloadGameScene()
 	// finalizer is freed the cycle after the one that finds it.
 	lua.collect_garbage();
 	lua.collect_garbage();
+	// (and what was made ready of its models: their levels of detail, their two-sided lists)
+	SimplifiedModel::ForgetPrepared();
+	SceneRenderer::ForgetPreparedMeshes();
+	ImpostorBank::ForgetUnused();
 	// (PYROS_UNLOAD_LOG: what of the scene left is still held - a script kept alive by something keeps its sounds, and
 	// with them usually everything else it made)
 	if (getenv("PYROS_UNLOAD_LOG")) echo("[unload] sound sources still alive: " + std::to_string(AudioSource::LiveCount()));

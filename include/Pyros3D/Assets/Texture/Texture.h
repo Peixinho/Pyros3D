@@ -282,6 +282,8 @@ namespace p3d {
 		// PYROS_TEXTURES_LAZY=1
 		static bool LazyPixels();
 		bool PixelsAreLazy() const { return lazyPixels; }
+		// (one made from memory whose pixels are in its file as well, GetFilename(): kept there from here on, not twice)
+		void KeepInFile() { lazyPixels = true; DropPixels(); }
 		void DropPixels() { if (lazyPixels) cpuPixels.erase(std::make_pair((uint32)TextureType::Texture, 0u)); }
 
 		// The pixels, kept on the CPU (the renderer makes the GPU texture itself) - by face (a TextureType: Texture, or a cubemap's face) and mip level.

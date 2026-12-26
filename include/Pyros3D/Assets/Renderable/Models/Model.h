@@ -145,6 +145,9 @@ namespace p3d {
 		static bool AutomaticReady(const std::string &ModelPath, const bool wait);
 		// Everything asked for, made and sent: the end of loading (a scene, and its scripts' first models).
 		static void FinishPreparing();
+		// What was prepared, let go of - by a scene being left (they were kept for the life of the process: each place
+		// visited left its own there, hundreds of MB of them). A model still in use keeps the levels it draws.
+		static void ForgetPrepared();
 
 	protected:
 		std::string Path;

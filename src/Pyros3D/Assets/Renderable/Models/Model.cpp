@@ -722,6 +722,17 @@ namespace p3d {
 		for (std::map<std::string, std::shared_ptr<Prepared> >::iterator it = g_prepared.begin(); it != g_prepared.end(); ++it) SendPrepared(*it->second);
 	}
 
+	void SimplifiedModel::ForgetPrepared()
+	{
+		std::map<std::string, std::shared_ptr<Prepared> > gone;     // (freed last, the lock let go)
+		std::lock_guard<std::mutex> lock(g_prepLock);
+		g_prepQueue.clear();
+		// (one being made now finishes on its own, and goes with it)
+		gone.swap(g_prepared);
+		for (std::map<std::string, std::shared_ptr<Prepared> >::iterator it = gone.begin(); it != gone.end(); ++it)
+			if (!it->second->done) it->second->sent = true;
+	}
+
 	std::shared_ptr<SimplifiedModel> SimplifiedModel::LoadShared(const std::string &ModelPath, const f32 ratio)
 	{
 		if (std::shared_ptr<SimplifiedModel> hit = FindShared(ModelPath, ratio)) return hit;

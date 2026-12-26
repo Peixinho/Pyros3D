@@ -52,6 +52,10 @@ using namespace p3d;
 // A browser calls the game once a frame; it cannot be handed a loop that
 // never returns. The same four steps as the loop in main() below.
 static PyrosPlayer* webGame = NULL;
+// The memory in use, in MB: what the module has taken from the browser never goes back, so its size says only the most it
+// ever was. For the page: Module._pyrosMemoryUsed()
+#include <malloc.h>
+extern "C" EMSCRIPTEN_KEEPALIVE double pyrosMemoryUsed() { return (double)(size_t)mallinfo().uordblks / 1048576.0; }
 static void WebFrame()
 {
 	if (!webGame->IsRunning()) { emscripten_cancel_main_loop(); return; }
