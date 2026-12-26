@@ -357,6 +357,10 @@ namespace p3d {
 		static const std::string &GetJoypadName(const uint32 joypadID);
 		static bool IsJoypadButtonDown(const uint32 joypadID, const uint32 button);
 		static f32 GetJoypadAxis(const uint32 joypadID, const uint32 axis);
+		// A pad's motors: low the heavy, slow one (a hit, a kerb), high the light, quick one (a buzz), 0..1 each - held until
+		// set again (0, 0 stops them). The window manager plays them; a pad without motors ignores them.
+		static void SetJoypadRumble(const uint32 joypadID, const f32 low, const f32 high);
+		static f32 GetJoypadRumble(const uint32 joypadID, const bool high);
 		// Told by the window manager when a pad is plugged in or pulled.
 		static void SetJoypadConnected(const uint32 joypadID, const bool connected, const std::string &name);
 		static void AddMouseDelta(const f32 dx, const f32 dy);

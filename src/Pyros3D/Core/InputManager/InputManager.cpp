@@ -40,6 +40,7 @@ namespace p3d {
 			std::string name;
 			uint32 buttons = 0;         // a bit a button: 32 are plenty
 			f32 axes[8] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+			f32 rumble[2] = { 0.f, 0.f };
 		};
 		PadState &Pad(const uint32 id) { static PadState pads[8]; return pads[id < 8 ? id : 7]; }
 		std::unordered_set<uint32> &MouseDown() { static std::unordered_set<uint32> b; return b; }
@@ -61,6 +62,14 @@ namespace p3d {
 	{
 		return (!g_gameInputWithheld && joypadID < 8 && axis < 8) ? Pad(joypadID).axes[axis] : 0.f;
 	}
+	void InputManager::SetJoypadRumble(const uint32 joypadID, const f32 low, const f32 high)
+	{
+		if (joypadID >= 8) return;
+		// (a value that is no number asks for nothing)
+		Pad(joypadID).rumble[0] = low > 0.f ? (low < 1.f ? low : 1.f) : 0.f;
+		Pad(joypadID).rumble[1] = high > 0.f ? (high < 1.f ? high : 1.f) : 0.f;
+	}
+	f32 InputManager::GetJoypadRumble(const uint32 joypadID, const bool high) { return joypadID < 8 ? Pad(joypadID).rumble[high ? 1 : 0] : 0.f; }
 	void InputManager::SetJoypadConnected(const uint32 joypadID, const bool connected, const std::string &name)
 	{
 		if (joypadID >= 8) return;
@@ -68,6 +77,7 @@ namespace p3d {
 		p.connected = connected;
 		p.name = name;
 		p.buttons = 0;
+		p.rumble[0] = p.rumble[1] = 0.f;
 		for (int i = 0; i < 8; i++) p.axes[i] = 0.f;
 	}
 

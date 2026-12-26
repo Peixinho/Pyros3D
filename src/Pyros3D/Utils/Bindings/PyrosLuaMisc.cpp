@@ -830,6 +830,8 @@ end
 				return v < 0.f ? -k : k;
 			});
 			g.set_function("count", []() { uint32 n = 0; for (uint32 i = 0; i < 8; i++) if (InputManager::IsJoypadConnected(i)) n++; return n; });
+			// gamepad.rumble(pad, low, high): its motors, 0..1 - low the heavy one, high the light, quick one - held until set again
+			g.set_function("rumble", [](const uint32 pad, const f32 low, const f32 high) { InputManager::SetJoypadRumble(pad, low, high); });
 		}
 
 		// Raw joysticks: wheels, pedal sets, shifters, button boxes (and gamepads

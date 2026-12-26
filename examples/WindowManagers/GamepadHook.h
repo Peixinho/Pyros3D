@@ -47,11 +47,21 @@ namespace PyrosGamepad {
 		SDL_GameController* pad[8];
 		SDL_JoystickID instance[8];
 		bool started;
+		// (the motors: what the game asks for, left here for the thread that sends it - PyrosJoystick::Send; `use` held while
+		// a pad is sent to, and while one is closed)
+		std::atomic<Uint32> asked[8];     // low | high << 16
+		Uint32 sent[8], sentAt[8];
+		std::mutex use;
 	};
 	inline Slots &State()
 	{
-		static Slots s = { { 0, 0, 0, 0, 0, 0, 0, 0 }, { -1, -1, -1, -1, -1, -1, -1, -1 }, false };
-		return s;
+		static Slots* const s = []() {
+			Slots* n = new Slots();     // (never let go: the sending thread may outlive the statics)
+			for (int i = 0; i < 8; i++) { n->pad[i] = NULL; n->instance[i] = -1; n->asked[i] = 0; n->sent[i] = n->sentAt[i] = 0; }
+			n->started = false;
+			return n;
+		}();
+		return *s;
 	}
 
 	// After SDL_Init. Its own subsystem, so a build that fails to bring it
@@ -61,6 +71,13 @@ namespace PyrosGamepad {
 		Slots &s = State();
 		if (s.started) return;
 		s.started = true;
+		// (a DualSense's or DualShock 4's motors over Bluetooth: only when asked for)
+#ifdef SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE
+		SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE, "1");
+#endif
+#ifdef SDL_HINT_JOYSTICK_HIDAPI_PS4_RUMBLE
+		SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4_RUMBLE, "1");
+#endif
 		if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) return;
 		SDL_GameControllerEventState(SDL_ENABLE);
 	}
@@ -90,8 +107,10 @@ namespace PyrosGamepad {
 			for (int i = 0; i < 8; i++)
 				if (s.pad[i] == NULL)
 				{
+					std::lock_guard<std::mutex> l(s.use);
 					s.pad[i] = c;
 					s.instance[i] = id;
+					s.asked[i] = 0; s.sent[i] = 0;
 					const char* name = SDL_GameControllerName(c);
 					p3d::InputManager::SetJoypadConnected((p3d::uint32)i, true, name ? name : "Gamepad");
 					return true;
@@ -103,9 +122,12 @@ namespace PyrosGamepad {
 		{
 			const int i = SlotOf(e.cdevice.which);
 			if (i < 0) return true;
-			SDL_GameControllerClose(s.pad[i]);
-			s.pad[i] = NULL;
-			s.instance[i] = -1;
+			{
+				std::lock_guard<std::mutex> l(s.use);
+				SDL_GameControllerClose(s.pad[i]);
+				s.pad[i] = NULL;
+				s.instance[i] = -1;
+			}
 			// Everything it was holding is let go: a pad pulled with a
 			// button down would otherwise hold that button for ever.
 			p3d::InputManager::SetJoypadConnected((p3d::uint32)i, false, "");
@@ -135,6 +157,39 @@ namespace PyrosGamepad {
 		}
 		default:
 			return false;
+		}
+	}
+
+	// Once a frame: what each pad's motors were asked for. True where there is something to send
+	inline bool AskRumble()
+	{
+		Slots &s = State();
+		bool any = false;
+		for (int i = 0; i < 8; i++)
+		{
+			if (s.pad[i] == NULL) continue;     // (opened and closed on this thread)
+			const Uint32 low = (Uint32)(p3d::InputManager::GetJoypadRumble((p3d::uint32)i, false) * 65535.f), high = (Uint32)(p3d::InputManager::GetJoypadRumble((p3d::uint32)i, true) * 65535.f);
+			s.asked[i] = low | (high << 16);
+			if (s.asked[i] != 0 || s.sent[i] != 0) any = true;
+		}
+		return any;
+	}
+	// ... sent, on the thread the wheels' forces go out on: SDL's call waits for its own reading of the devices, tens of
+	// milliseconds when it looks for new ones. A quarter of a second at a time, asked again before it runs out: a game that
+	// stops or hangs does not leave a pad shaking. Not more than a hundred times a second, over Bluetooth it is a queue
+	inline void SendRumble()
+	{
+		Slots &s = State();
+		std::lock_guard<std::mutex> l(s.use);
+		for (int i = 0; i < 8; i++)
+		{
+			if (s.pad[i] == NULL) continue;
+			const Uint32 want = s.asked[i].load(), now = SDL_GetTicks();
+			if (want == 0 && s.sent[i] == 0) continue;
+			const Uint32 age = now - s.sentAt[i];
+			if (want == s.sent[i] ? age < 120 : (age < 10 && want != 0)) continue;
+			SDL_GameControllerRumble(s.pad[i], (Uint16)(want & 0xffff), (Uint16)(want >> 16), want ? 250 : 0);
+			s.sent[i] = want; s.sentAt[i] = now;
 		}
 	}
 
@@ -384,9 +439,10 @@ namespace PyrosJoystick {
 			if (s.dev[i].haptic == NULL || s.dev[i].effect < 0) continue;     // (opened and closed on this thread)
 			s.level[i] = (int)(p3d::InputManager::GetJoystickForce((p3d::uint32)i) * 32767.f); any = true;
 		}
+		any = PyrosGamepad::AskRumble() || any;
 		if (!any) return;
 		static const bool here = SDL_getenv("PYROS_FORCE_ON_FRAME") != NULL;
-		if (here) { Send(); return; }
+		if (here) { Send(); PyrosGamepad::SendRumble(); return; }
 		if (!s.sender.joinable()) s.sender = std::thread([&s]() {
 			std::unique_lock<std::mutex> l(s.wait);
 			while (!s.stop)
@@ -394,7 +450,7 @@ namespace PyrosJoystick {
 				s.wake.wait(l, [&s]() { return s.asked || s.stop; });
 				if (s.stop) break;
 				s.asked = false;
-				l.unlock(); Send(); l.lock();
+				l.unlock(); Send(); PyrosGamepad::SendRumble(); l.lock();
 			}
 		});
 		{ std::lock_guard<std::mutex> l(s.wait); s.asked = true; }
