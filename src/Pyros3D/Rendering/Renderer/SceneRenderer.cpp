@@ -3108,8 +3108,30 @@ namespace p3d {
 		graph.Use(cl, { { shadowAtlas, gfx::Access::ShaderRead } });
 	}
 
+	// A culled set's streams kept for another: its groups go, they read that set's instances
+	void SceneRenderer::SpareCull(InstanceCull &c)
+	{
+		for (uint32 k = 0; k < kFramesInFlight; k++) if (c.group[k]) { device->Destroy(c.group[k]); c.group[k] = gfx::BindGroup(); }
+		if (c.visible[0])
+		{
+			InstanceCull s; s.capacity = c.capacity; s.seen = frameNumber;
+			for (uint32 k = 0; k < kFramesInFlight; k++) { s.visible[k] = c.visible[k]; s.args[k] = c.args[k]; c.visible[k] = gfx::Buffer(); c.args[k] = gfx::Buffer(); }
+			cullSpares.push_back(s);
+		}
+		c.capacity = 0;
+	}
+
+	void SceneRenderer::DropInstanceCulls()
+	{
+		for (std::unordered_map<uint64, InstanceCull>::iterator c = instanceCulls.begin(); c != instanceCulls.end(); ++c) SpareCull(c->second);
+		instanceCulls.clear();
+		for (InstanceCull &s : cullSpares) for (uint32 k = 0; k < kFramesInFlight; k++) { device->Destroy(s.visible[k]); device->Destroy(s.args[k]); }
+		cullSpares.clear();
+	}
+
 	void SceneRenderer::DropInstances()
 	{
+		DropInstanceCulls();
 		for (std::map<RenderingInstancedComponent*, InstancesGpu>::iterator i = instanceBuffers.begin(); i != instanceBuffers.end(); ++i)
 		{
 			if (i->second.buffer) device->Destroy(i->second.buffer);
@@ -3167,6 +3189,8 @@ namespace p3d {
 		}
 		g.revision = rc->instanceRevision; g.count = (uint32)data.size();
 		g.serial = ++instanceSerials;
+		static std::atomic<uint32> sets{ 0 };     // (one count for every renderer: a view draws with another's sets)
+		if (g.set == 0) g.set = ++sets;
 		return &g;
 	}
 
@@ -5657,7 +5681,7 @@ namespace p3d {
 				RenderingInstancedComponent* ic = static_cast<RenderingInstancedComponent*>(rc);
 				InstancesGpu* inst = InstancesFor(ic, it.gpu);
 				if (!inst) continue;
-				it.instances = inst->buffer; it.instanceSerial = inst->serial;
+				it.instances = inst->buffer; it.instanceSerial = inst->serial; it.instanceSet = inst->set; it.instanceAll = inst->count;
 				it.instanceCount = std::min(ic->InstancesToDraw(), inst->count);
 				if (it.instanceCount == 0) continue;
 				WorldSphere(inst->center, inst->radius, it.model, it.center, it.radius);
@@ -5925,23 +5949,33 @@ namespace p3d {
 			for (DrawItem &x : items)
 			{
 				if (!x.visible || !x.instances || (x.instanceCount < kCullInstances && x.instanceLod.w <= 0.f) || x.skinned) continue;
-				x.cullKey = ((uint64)x.instances.id << 32) ^ (uint64)(uintptr_t)x.gpu;
+				// (by the set, not the buffer it is in now: one that keeps changing goes round a few)
+				x.cullKey = ((uint64)x.instanceSet << 32) ^ (uint64)(uintptr_t)x.gpu;
 				InstanceCull &ic = instanceCulls[x.cullKey];
 				ic.seen = frameNumber;
 				if (ic.capacity < x.instanceCount)
 				{
-					for (uint32 k = 0; k < kFramesInFlight; k++)
+					// (room to grow, up to all the set has: how many are drawn goes up by a few every frame as the eye comes nearer.
+					// Made to fit, each was made again each time - 100 buffers a frame in a race, 2.8 GB in 24 s)
+					// By powers of two, so what one set has done with serves the next: sets come into view and go all round a lap
+					uint32 room = 64; while (room < x.instanceCount) room *= 2;
+					SpareCull(ic);
+					for (size_t k = 0; k < cullSpares.size(); k++)
+						if (cullSpares[k].capacity == room && cullSpares[k].seen + kFramesInFlight < frameNumber)
+						{
+							for (uint32 f = 0; f < kFramesInFlight; f++) { ic.visible[f] = cullSpares[k].visible[f]; ic.args[f] = cullSpares[k].args[f]; }
+							cullSpares[k] = cullSpares.back(); cullSpares.pop_back();
+							break;
+						}
+					if (!ic.visible[0]) for (uint32 k = 0; k < kFramesInFlight; k++)
 					{
-						if (ic.visible[k]) device->Destroy(ic.visible[k]);
-						if (ic.args[k]) device->Destroy(ic.args[k]);
-						if (ic.group[k]) { device->Destroy(ic.group[k]); ic.group[k] = gfx::BindGroup(); }
 						gfx::BufferDesc b; b.memory = gfx::Memory::GpuOnly;
-						b.size = (uint64)x.instanceCount * 80; b.usage = gfx::BufStorage | gfx::BufVertex; b.debugName = "Renderer.CulledInstances";
+						b.size = (uint64)room * 80; b.usage = gfx::BufStorage | gfx::BufVertex; b.debugName = "Renderer.CulledInstances";
 						ic.visible[k] = device->CreateBuffer(b);
 						b.size = 256; b.usage = gfx::BufStorage | gfx::BufIndirect; b.debugName = "Renderer.CulledArgs";
 						ic.args[k] = device->CreateBuffer(b);
 					}
-					ic.capacity = x.instanceCount;
+					ic.capacity = room;
 				}
 				// (its stream made again since this slot's group was bound - a set whose instances a script moves: the
 				// device gave the new buffer the old one's id, so the key matched and the group read the destroyed buffer.
@@ -5953,7 +5987,7 @@ namespace p3d {
 					ic.boundTiles[cslot] = depthTiles.id;
 					gfx::Device::BindGroupEntry e[4];
 					e[3].binding = 4; e[3].buffer = depthTiles; e[3].size = depthTilesBytes;
-					e[0].binding = 1; e[0].buffer = x.instances; e[0].size = (uint64)x.instanceCount * 80;
+					e[0].binding = 1; e[0].buffer = x.instances; e[0].size = (uint64)x.instanceAll * 80;
 					e[1].binding = 2; e[1].buffer = ic.visible[cslot]; e[1].size = (uint64)ic.capacity * 80;
 					e[2].binding = 3; e[2].buffer = ic.args[cslot]; e[2].size = 20;
 					ic.group[cslot] = device->CreateBindGroup(instanceCullPipeline, e, 4);
@@ -5967,14 +6001,18 @@ namespace p3d {
 			// (how many instances the GPU tests: once a level listed - work its passes' times do not show)
 			uint64 tested = 0; for (const DrawItem &x : items) if (x.cullArgs) tested += x.instanceCount;
 			FrameProfiler::Instance().Counter("G.InstancesTested", (f64)tested);
-			// (the sets no longer seen, let go a few frames on)
+			// (the sets no longer seen, let go a few seconds on: one at the edge of the view comes and goes)
 			for (std::unordered_map<uint64, InstanceCull>::iterator c = instanceCulls.begin(); c != instanceCulls.end();)
-				if (c->second.seen + 8 < frameNumber)
-				{
-					for (uint32 k = 0; k < kFramesInFlight; k++) { if (c->second.visible[k]) device->Destroy(c->second.visible[k]); if (c->second.args[k]) device->Destroy(c->second.args[k]); if (c->second.group[k]) device->Destroy(c->second.group[k]); }
-					c = instanceCulls.erase(c);
-				}
+				if (c->second.seen + 240 < frameNumber) { SpareCull(c->second); c = instanceCulls.erase(c); }
 				else ++c;
+			// (and those no set has wanted for long: gone)
+			for (size_t k = 0; k < cullSpares.size();)
+				if (cullSpares[k].seen + 1800 < frameNumber)
+				{
+					for (uint32 f = 0; f < kFramesInFlight; f++) { device->Destroy(cullSpares[k].visible[f]); device->Destroy(cullSpares[k].args[f]); }
+					cullSpares[k] = cullSpares.back(); cullSpares.pop_back();
+				}
+				else k++;
 		}
 		notDrawnYet = 0;
 		for (const DrawItem &x : items) if (x.visible && !x.group) notDrawnYet++;     // (its pipeline still being made: not drawn this frame)
@@ -6556,6 +6594,33 @@ namespace p3d {
 			}
 			if (std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t0).count() >= budgetMs) { left++; continue; }
 			SidedIndices(t.first, t.second);
+		}
+		return left;
+	}
+
+	size_t SceneRenderer::UploadMeshes(SceneGraph* scene, const f64 budgetMs)
+	{
+		if (!scene) return 0;
+		if (shareFrom) return shareFrom->UploadMeshes(scene, budgetMs);
+		const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+		std::set<IGeometry*> seen;
+		size_t left = 0;
+		for (RenderingComponent* rc : scene->GetRenderingComponents())
+		{
+			if (!rc) continue;
+			for (uint32 lod = 0; lod <= rc->GetHighestLOD(); lod++)
+				if (const std::vector<RenderingMesh*>* ms = rc->FindMeshes(lod))
+					for (RenderingMesh* rm : *ms)
+					{
+						if (!rm || !rm->Geometry || !rm->Material || !seen.insert(rm->Geometry).second) continue;
+						const bool sided = rm->Material->GetCullFace() == CullFace::DoubleSided;
+						const std::unordered_map<IGeometry*, MeshGpu>::const_iterator k = meshes.find(rm->Geometry);
+						// (there already - or looked at and nothing to draw: not asked again)
+						if (k != meshes.end() && k->second.geometryId == rm->Geometry->GetInstanceID() && (!k->second.vertices || (k->second.revision == ContentRevision(rm->Geometry) && (!sided || k->second.sidedRevision == k->second.revision)))) continue;
+						if (std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t0).count() >= budgetMs) { left++; continue; }
+						MeshGpu* m = MeshFor(rm->Geometry);
+						if (m && sided) SidedFor(rm->Geometry, m);
+					}
 		}
 		return left;
 	}

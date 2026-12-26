@@ -472,6 +472,8 @@ namespace p3d {
 			gfx::Pipeline plain, plainInstanced;                 // (its one draw, where it has two: SceneDepthReady)
 			gfx::Pipeline cutPipeline, cutPipelineInstanced;     // (alpha-cut: its cut alone, ahead of its light at that depth - `pipeline` then)
 			gfx::Buffer instances; uint32 instanceCount = 0;     // (an instanced component's: its per-instance stream)
+			uint32 instanceAll = 0;                              // (all that stream holds: instanceCount, those drawn, grows and shrinks with the distance)
+			uint32 instanceSet = 0;                              // (whose stream: InstancesGpu::set - the same whichever of its buffers this frame's is)
 			uint64 instanceSerial = 0;                           // (which making of that stream: InstancesGpu::serial)
 			bool alphaCut = false; gfx::Texture baseMap;          // (an alpha-cut caster's: its shadow cut by its base colour's alpha)
 			CustomShaderMaterial* custom = nullptr;              // (a material with its own surface: drawn by its compiled pipeline)
@@ -517,6 +519,7 @@ namespace p3d {
 		// An instanced component's instances on the GPU: matrix and tint each (80 bytes), and the sphere round them all
 		struct InstancesGpu
 		{
+			uint32 set = 0;     // (its own number, its buffers' whichever they are)
 			gfx::Buffer buffer; uint32 revision = 0xFFFFFFFFu, count = 0;
 			// (each making of the buffer its own number: a buffer destroyed and made again comes back with the same id - the
 			// device reuses freed ids - so the id alone cannot tell a binding of the old one from the new)
@@ -536,6 +539,9 @@ namespace p3d {
 		// set, a frame in flight's visible stream and indirect arguments; the view's frustum
 		struct InstanceCull { gfx::Buffer visible[3], args[3]; gfx::BindGroup group[3]; uint64 boundSerial[3] = { 0, 0, 0 }; uint32 boundTiles[3] = { 0, 0, 0 }; uint32 capacity = 0; uint64 seen = 0; };
 		uint64 instanceSerials = 0;
+		std::vector<InstanceCull> cullSpares;     // (streams no set uses now, for the next that needs as many: `seen`, the frame they were left)
+		void SpareCull(InstanceCull &c);
+		void DropInstanceCulls();
 		std::unordered_map<uint64, InstanceCull> instanceCulls;     // (by its instances and its mesh: a stream for each level's mesh)
 		// (the levels of an instanced set drawn per instance this frame: each mesh's - its range, and whether its block's
 		// own level, the one that casts the shadow)
@@ -946,6 +952,9 @@ namespace p3d {
 		bool ViewMipsMade() const { return viewMipsMade; }
 		// every two-sided mesh of the scene worked out ahead, within budgetMs: how many are still to do (SceneRenderer.cpp)
 		static size_t PrepareMeshes(SceneGraph* scene, const f64 budgetMs);
+		// Every mesh of the scene, at every level, on the GPU ahead (a few ms a frame, under a loading curtain): each was sent the first
+		// time a view met it, in that frame. The number still to do
+		size_t UploadMeshes(SceneGraph* scene, const f64 budgetMs);
 		// The lists it made, let go of - by a scene being left, its geometries gone
 		static void ForgetPreparedMeshes();
 	private:
