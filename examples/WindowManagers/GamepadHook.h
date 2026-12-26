@@ -230,15 +230,34 @@ EM_JS(int, PyrosWebPads, (float* out), {
 		n++;
 		const std = g.mapping === 'standard';
 		const axes = Math.min(g.axes.length, std ? 14 : 16);
-		// (the hat's axis: at rest it reads past 1, which no other axis does)
-		if (!std) for (let a = 0; a < axes; a++) if (g.axes[a] > 1.05) hatOf[g.id] = a;
+		// (the hat's axis: at rest it reads past 1 either way, which no other axis does - or, before it was ever touched and
+		// on some wheels always, 0: then it is known by going from 0 to exactly one of a hat's directions, at once. Kept for
+		// the next visit)
+		const dirs = [-0.714286, -0.428571, -0.142857, 0.142857, 0.428571, 0.714286];
+		if (!std && hatOf[g.id] === undefined) {
+			const key = 'pyros.hat.' + g.id;
+			try { const kept = localStorage.getItem(key); if (kept !== null && +kept < axes) hatOf[g.id] = +kept; } catch (e) {}
+			const was = (globalThis.pyrosHatWas = globalThis.pyrosHatWas || {})[i] || [];
+			// (up is -1, a pedal's end too: a hat's only where it went there from 0 at once, and at once back to exactly 0)
+			const ups = (globalThis.pyrosHatUps = globalThis.pyrosHatUps || {})[i] = (globalThis.pyrosHatUps[i] || []);
+			for (let a = 0; a < axes && hatOf[g.id] === undefined; a++) {
+				const v = g.axes[a];
+				const back = ups[a] && v === 0;
+				ups[a] = v === -1 && (was[a] === 0 || !!ups[a]);
+				if (back || Math.abs(v) > 1.05 || (was[a] === 0 && dirs.some((d) => Math.abs(v - d) < 0.0005))) {
+					hatOf[g.id] = a;
+					try { localStorage.setItem(key, a); } catch (e) {}
+				}
+			}
+			globalThis.pyrosHatWas[i] = Array.from(g.axes);
+		}
 		const hat = std ? undefined : hatOf[g.id];
 		for (let a = 0; a < axes; a++) HEAPF32[at + 4 + a] = a === hat ? 0 : Math.max(-1, Math.min(1, g.axes[a]));
 		let count = axes;
 		if (std) for (const b of [6, 7]) if (g.buttons[b]) HEAPF32[at + 4 + count++] = g.buttons[b].value * 2 - 1;
 		const buttons = Math.min(g.buttons.length, 64);
 		for (let b = 0; b < buttons; b++) HEAPF32[at + 20 + b] = g.buttons[b].pressed || g.buttons[b].value > 0.5 ? 1 : 0;
-		if (hat !== undefined && g.axes[hat] <= 1.05) {
+		if (hat !== undefined && Math.abs(g.axes[hat]) <= 1.05 && Math.abs((g.axes[hat] + 1) * 3.5 - Math.round((g.axes[hat] + 1) * 3.5)) < 0.1) {     // (0 is between two directions: none)
 			const k = Math.round((g.axes[hat] + 1) * 3.5) % 8;      // (0 up, 1 up and right, 2 right ... 7 up and left)
 			HEAPF32[at + 84] = [1, 3, 2, 6, 4, 12, 8, 9][k];
 		}
@@ -510,6 +529,7 @@ namespace PyrosJoystick {
 	{
 		static float now[8 * 85];
 		static bool there[8] = {}, held[8][17] = {};
+		static int hats[8] = {};
 		static float moved[8][6] = {};
 		PyrosWebPads(now);
 		float low = 0.f, high = 0.f;
@@ -517,9 +537,10 @@ namespace PyrosJoystick {
 		{
 			const float* d = now + i * 85;
 			const bool on = d[0] > 0.f;
-			if (on != there[i])
+			// (a hat found since it came - it was not known by its rest: the device told of again, with it)
+			if (on != there[i] || (on && (int)d[3] != hats[i]))
 			{
-				there[i] = on;
+				there[i] = on; hats[i] = (int)d[3];
 				char* name = PyrosWebPadName(i, 0); char* id = PyrosWebPadName(i, 1);
 				p3d::InputManager::SetJoystickConnected((p3d::uint32)i, on, on ? name : "", on ? id : "", (p3d::uint32)d[1], (p3d::uint32)d[2], (p3d::uint32)d[3], false);
 				p3d::InputManager::SetJoypadConnected((p3d::uint32)i, d[0] > 1.5f, d[0] > 1.5f ? name : "");

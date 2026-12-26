@@ -524,6 +524,12 @@ end
 	});
 	lua.set_function("getRenderSize", [this]() { return std::make_tuple((int)Width, (int)Height); });
 	lua.set_function("quitGame", [this]() { Close(); });
+	// inBrowser: a page's game - it cannot close its window (a browser lets a page close only what it opened itself)
+#if defined(__EMSCRIPTEN__)
+	lua["inBrowser"] = true;
+#else
+	lua["inBrowser"] = false;
+#endif
 	// The whole screen, or a window: the desktop's own resolution, so nothing about the
 	// display changes and Alt+Tab is instant. Alt+Enter and F11 do the same from the
 	// keyboard in any game (Update()).

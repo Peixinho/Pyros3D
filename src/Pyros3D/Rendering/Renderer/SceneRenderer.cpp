@@ -2446,6 +2446,7 @@ namespace p3d {
 				if (instReady && !it.instances)
 					while (e < depthOrder.size() && items[depthOrder[e]].gpu == it.gpu && !items[depthOrder[e]].instances && !items[depthOrder[e]].moved && !it.moved && !it.skinned && !items[depthOrder[e]].skinned
 						&& SameWind(items[depthOrder[e]], it) && items[depthOrder[e]].alphaCut == it.alphaCut && it.lodFade == 0.f && items[depthOrder[e]].lodFade == 0.f
+						&& items[depthOrder[e]].sided == it.sided && items[depthOrder[e]].cull == it.cull
 						&& (!it.alphaCut || items[depthOrder[e]].material == it.material)) e++;     // (a batch carries no last-frame matrices: what moved, alone)
 				uint64 batchAt = 0;
 				const uint32 count = (uint32)(e - k);
@@ -2460,7 +2461,9 @@ namespace p3d {
 					const int want = cut ? (instanced ? 4 : 3) : instanced ? 1 : di.skinned ? 2 : 0;
 					if (want == 2 && !device->PipelineReady(depthSkinPipeline)) continue;
 					// (the faces the light culls, culled here too where the light starts from this depth)
-					const int side = !sceneDepth || di.cull == CullFace::DoubleSided ? -1 : di.cull == CullFace::FrontFace ? 1 : 0;
+					// (and faces back to back, each with a picture of its own - SidedFor: only the one towards the eye, as the light. Both
+					// laid down, the back one's picture - its mirror image - left holes in the light wherever it passed the front's)
+					const int side = !sceneDepth ? -1 : di.sided ? 0 : di.cull == CullFace::DoubleSided ? -1 : di.cull == CullFace::FrontFace ? 1 : 0;
 					if (cut)
 					{
 						gfx::BindGroup &g = depthAlphaGroups[di.baseMap.id];
@@ -2492,8 +2495,8 @@ namespace p3d {
 					if (!batch) { DrawItemGeometry(cl, di, true); continue; }
 					cl->SetVertexBuffer(0, di.gpu->vertices, 0);
 					cl->SetVertexBuffer(1, batchRing, batchAt);
-					cl->SetIndexBuffer(di.gpu->indices, 0, true);
-					cl->DrawIndexed(di.gpu->indexCount, count, 0, 0, 0);
+					cl->SetIndexBuffer(di.sided ? di.gpu->sided : di.gpu->indices, 0, true);
+					cl->DrawIndexed(di.sided ? di.gpu->sidedCount : di.gpu->indexCount, count, 0, 0, 0);
 				}
 				k = e;
 			}
