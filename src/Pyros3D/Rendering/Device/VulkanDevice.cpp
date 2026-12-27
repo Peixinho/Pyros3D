@@ -361,6 +361,7 @@ namespace p3d { namespace gfx {
 			bool PipelineReady(Pipeline p) const override;
 			void SavePipelineCache(const std::string &path) override;
 			bool frameOpen = false;     // (begun and not yet presented)
+			bool uploadsOpen = false;     // (recordMutex's: the frame takes uploads into its list - from BeginFrame to its last submit)
 			void BeginFrame() override;
 			CommandList* NewCommandList(const char* name) override;
 			void Submit(CommandList* const* l, uint32_t count) override;
@@ -1171,9 +1172,11 @@ namespace p3d { namespace gfx {
 			VkBuffer src = buffers.Get(staging.id)->buffer, dst = r->buffer;
 			// In a frame: its copy in the frame's one upload list, submitted ahead of its others - not a submit, a pool and a
 			// fence of its own (a HUD's text, rewritten: 17 a frame, each with the GPU waiting for all before it)
-			if (frameOpen && !uploadAtOnce)
+			// (whether it takes them asked with the lock held: from another thread, just as the frame was submitted, it went into a
+			// list nobody submits, written again after its memory was reset - NVIDIA's driver stopped the program)
+			std::unique_lock<std::mutex> lk(recordMutex);
+			if (uploadsOpen && !uploadAtOnce)
 			{
-				std::lock_guard<std::mutex> lk(recordMutex);
 				Frame &f = frames[frame];
 				if (!f.uploads)
 				{
@@ -1190,6 +1193,7 @@ namespace p3d { namespace gfx {
 				buffers.Remove(staging.id);
 				return;
 			}
+			lk.unlock();
 			// (not waited for: a mesh's buffers made mid-frame stood the frame still while the GPU caught up)
 			// (fenced on both sides: after whatever was submitted before - a frame still drawing from the buffer - and before
 			// whatever comes after reads it. Without, a draw on NVIDIA read a mesh half written, or the next one's bytes;
@@ -1750,6 +1754,7 @@ namespace p3d { namespace gfx {
 			frameNumber++;
 			frameBase = (uint64_t)frame * kDrawDataBytes; frameCursor.store(0);
 			haveImage = false; f.acquireWaited = false;
+			std::lock_guard<std::mutex> l(recordMutex); uploadsOpen = true;
 		}
 
 		CommandList* VulkanDevice::NewCommandList(const char* name)
@@ -1814,8 +1819,9 @@ namespace p3d { namespace gfx {
 		void VulkanDevice::Flush()
 		{
 			Frame &f = frames[frame];
-			if (f.pending.empty()) return;
 			std::lock_guard<std::mutex> lk(recordMutex);
+			uploadsOpen = false;     // (what comes after goes in a submit of its own - Upload)
+			if (f.pending.empty() && !f.uploads) return;
 			// (this frame's ray scene, built ahead of the lists that trace it)
 			CloseUploads(f);
 			if (rtQueued[frame]) { f.pending.insert(f.pending.begin(), rtCmds[frame]); rtQueued[frame] = false; }
@@ -1889,13 +1895,13 @@ namespace p3d { namespace gfx {
 		void VulkanDevice::SubmitPending()
 		{
 			Frame &f = frames[frame];
-			if (f.pending.empty()) return;
+			std::lock_guard<std::mutex> lk(recordMutex);
+			if (f.pending.empty() && !f.uploads) return;
 			VkPipelineStageFlags wait = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 			VkSubmitInfo si = {}; si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 			si.commandBufferCount = (uint32_t)f.pending.size(); si.pCommandBuffers = f.pending.data();
 			// (they may draw on the frame's image: its acquire waited on here, once)
 			if (haveImage && !f.acquireWaited) { si.waitSemaphoreCount = 1; si.pWaitSemaphores = &f.acquired; si.pWaitDstStageMask = &wait; f.acquireWaited = true; }
-			std::lock_guard<std::mutex> lk(recordMutex);
 			CloseUploads(f);
 			si.commandBufferCount = (uint32_t)f.pending.size(); si.pCommandBuffers = f.pending.data();
 			Check(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE), "submitting");

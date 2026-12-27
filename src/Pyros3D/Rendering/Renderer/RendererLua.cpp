@@ -35,8 +35,9 @@ namespace p3d {
 			"setHaze", [](SceneRenderer &r, float density) { r.SetHaze(density); },
 			// (renderer:prepareMeshes(scene, ms): the scene's two-sided meshes worked out ahead, for every view - how many are left)
 			"prepareMeshes", [](SceneRenderer &, SceneGraph* scene, sol::optional<f64> ms) { return (int)SceneRenderer::PrepareMeshes(scene, ms.value_or(4.0)); },
-			// (renderer:uploadMeshes(scene, ms): every mesh of the scene on the GPU ahead - how many are left)
-			"uploadMeshes", [](SceneRenderer &r, SceneGraph* scene, sol::optional<f64> ms) { return (int)r.UploadMeshes(scene, ms.value_or(4.0)); },
+			// (renderer:uploadMeshes(scene, ms): every mesh of the scene on the GPU ahead - how many are left;
+			// the frame being recorded on the render thread done first: it reads the same meshes)
+			"uploadMeshes", [](SceneRenderer &r, SceneGraph* scene, sol::optional<f64> ms) { SceneRenderer::WaitAllIdle(); return (int)r.UploadMeshes(scene, ms.value_or(4.0)); },
 			// (renderer:pendingDraws(): how many of the last frame's draws were not as they will be - a pipeline or a texture still
 			// being made; 0: all there, a loading screen can go. renderer:setTextureBudget(ms): what of a frame making textures
 			// may take - more under a loading screen; without a number, as it was)
