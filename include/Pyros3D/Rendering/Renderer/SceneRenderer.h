@@ -492,7 +492,7 @@ namespace p3d {
 			// by its own distance: x, y the distances this level covers, z the crossfade band's share, w 1 on)
 			Vec4 instanceLod; uint64 cullKey = 0;
 			bool roundEye = false;                               // (small and about the eye - a cockpit's, a gun's: its depth drawn ahead of its light)
-			bool impostor = false;                               // (an octahedral impostor: not in the depth prepass, casts no shadow)
+			bool impostor = false;                               // (an octahedral impostor: in the depth prepass by a stage of its own - impostordepth.frag - casts no shadow)
 			gfx::Buffer cullVisible, cullArgs; f32 cullFade = 0.f;     // (a big instanced set culled on the GPU: its visible instances, its indirect draw)
 			// What the passes take of its material and mesh, read once while the frame is prepared - the recording reads
 			// nothing of the scene's objects (PrepareItems): the UVs' scale and offset, the alpha cut-off, the sway, an
@@ -504,6 +504,7 @@ namespace p3d {
 			bool sided = false;        // (drawn from its mesh's `sided` indices, back faces culled - SidedFor)
 			uint32 dataIndex = ~0u, customParams = 0;
 			gfx::Pipeline customPrepass; gfx::BindGroup customPrepassGroup; gfx::Buffer colors;
+			gfx::Texture impostorNormal;     // (an impostor's normals - and its depth, where its atlas has it: what its prepass cuts by, with baseMap)
 		};
 		// (each drawn item's draw data, made while the frame is prepared: DrawItem::dataIndex)
 		// (a component's level as G.Levels chose it on its worker: 0 not drawn, 1 chosen, 2 left for the gathering thread)
@@ -870,6 +871,8 @@ namespace p3d {
 		};
 		std::map<uint64, AssetEffectGpu> assetEffectGpus;
 		AssetEffectGpu* AssetEffectFor(const AssetEffect &effect);
+		gfx::Shader impostorDepthFS; gfx::Pipeline impostorDepthPipeline[2];     // (impostors in the depth prepass: one object's, instanced)
+		std::map<std::pair<uint32_t, uint32_t>, gfx::BindGroup> impostorDepthGroups;     // (by their two maps)
 		gfx::Shader surfaceImpostorVS, surfaceImpostorPlainVS, surfaceImpostorFS, surfaceInstColorVS;     // (instanced, and one object's - a level of detail's)
 		gfx::Texture displayTex[2]; gfx::Shader presentFS; gfx::Pipeline tonemapToDisplayPipeline, presentPipeline; gfx::BindGroup tonemapToDisplayGroups[2];
 		bool fxaaOn = false; gfx::Shader fxaaFS; gfx::Pipeline fxaaPipeline; gfx::BindGroup fxaaGroup;

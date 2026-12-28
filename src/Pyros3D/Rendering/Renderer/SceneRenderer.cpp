@@ -576,9 +576,15 @@ namespace p3d {
 		const uint32_t kNoVelocityFrag[] = {
 #include "shaders/novelocity.frag.inc"
 		};
+		const uint32_t kImpostorDepthFrag[] = {
+#include "shaders/impostordepth.frag.inc"
+		};
 #if defined(PYROS_RENDERER_WGSL)
 		const char* const kNoVelocityFragWgsl =
 #include "shaders/novelocity.frag.wgsl.inc"
+			;
+		const char* const kImpostorDepthFragWgsl =
+#include "shaders/impostordepth.frag.wgsl.inc"
 			;
 #endif
 #if defined(PYROS_RENDERER_WGSL)
@@ -1154,6 +1160,7 @@ namespace p3d {
 		if (shadowGroup) device->Destroy(shadowGroup);
 		for (std::map<uint32_t, gfx::BindGroup>::iterator i = shadowAlphaGroups.begin(); i != shadowAlphaGroups.end(); ++i) device->Destroy(i->second);
 		for (std::map<uint32_t, gfx::BindGroup>::iterator i = depthAlphaGroups.begin(); i != depthAlphaGroups.end(); ++i) device->Destroy(i->second);
+		for (std::pair<const std::pair<uint32_t, uint32_t>, gfx::BindGroup> &g : impostorDepthGroups) if (g.second) device->Destroy(g.second);
 		for (std::map<uint32_t, gfx::BindGroup>::iterator i = particleGroups.begin(); i != particleGroups.end(); ++i) device->Destroy(i->second);
 		for (std::map<uint32_t, gfx::BindGroup>::iterator i = uiGroups.begin(); i != uiGroups.end(); ++i) device->Destroy(i->second);
 		if (batchRing) device->Destroy(batchRing);
@@ -1299,6 +1306,7 @@ namespace p3d {
 		s.stage = gfx::Stage::Fragment;
 		s.spirv = kVelocityFrag; s.spirvWords = sizeof(kVelocityFrag) / 4; PYROS_WGSL(s, kVelocityFrag); s.debugName = "velocity.frag"; velocityFS = device->CreateShader(s);
 		s.spirv = kNoVelocityFrag; s.spirvWords = sizeof(kNoVelocityFrag) / 4; PYROS_WGSL(s, kNoVelocityFrag); s.debugName = "novelocity.frag"; noVelocityFS = device->CreateShader(s);
+		s.spirv = kImpostorDepthFrag; s.spirvWords = sizeof(kImpostorDepthFrag) / 4; PYROS_WGSL(s, kImpostorDepthFrag); s.debugName = "impostordepth.frag"; impostorDepthFS = device->CreateShader(s);
 		{
 			gfx::TextureDesc sd; sd.width = sd.height = 1; sd.format = kDepthFormat; sd.usage = gfx::TexDepthTarget | gfx::TexSampled; sd.debugName = "Renderer.StandInDepth";
 			standInDepth = MakeTexture(sd);
@@ -1370,6 +1378,9 @@ namespace p3d {
 		}
 		for (std::map<std::array<uint32_t, 5>, gfx::BindGroup>::iterator i = surfaceGroups.begin(); i != surfaceGroups.end();)
 			if (std::find(i->first.begin(), i->first.end(), t.id) != i->first.end()) { if (i->second) device->Destroy(i->second); i = surfaceGroups.erase(i); }
+			else ++i;
+		for (std::map<std::pair<uint32_t, uint32_t>, gfx::BindGroup>::iterator i = impostorDepthGroups.begin(); i != impostorDepthGroups.end();)
+			if (i->first.first == t.id || i->first.second == t.id) { if (i->second) device->Destroy(i->second); i = impostorDepthGroups.erase(i); }
 			else ++i;
 		for (std::map<CustomShaderMaterial*, CustomGroup>* m : { &customGroups, &customPrepassGroups })
 			for (std::map<CustomShaderMaterial*, CustomGroup>::iterator i = m->begin(); i != m->end(); ++i)
@@ -2316,6 +2327,18 @@ namespace p3d {
 			da.vertex = depthInstAlphaVS; AddInstanceStream(da); da.debugName = "Renderer.DepthPrepass (instanced, alpha)";
 			depthInstAlphaPipeline = device->CreatePipeline(da); culled(da, 4);
 		}
+		{
+			// (impostors: their light's own vertex stage, cut by their three views - impostordepth.frag)
+			gfx::GraphicsPipelineDesc di = d;
+			di.vertex = surfaceImpostorPlainVS; di.fragment = impostorDepthFS; di.drawDataBytes = sizeof(DrawData);
+			di.material = { frame, { 1, gfx::BindingKind::Uniform, false, true, false, true }, { 2, gfx::BindingKind::Texture2D, false, true },
+				{ 3, gfx::BindingKind::Texture2D, false, true }, { 4, gfx::BindingKind::Sampler, false, true } };
+			di.attributes = { { 0, 0, gfx::Format::RGB32F, 0 }, { 1, 0, gfx::Format::RGB32F, 12 }, { 2, 0, gfx::Format::RG32F, 24 } };
+			di.debugName = "Renderer.DepthPrepass (impostor)";
+			impostorDepthPipeline[0] = device->CreatePipeline(di);
+			di.vertex = surfaceImpostorVS; AddInstanceStream(di); di.debugName = "Renderer.DepthPrepass (impostor, instanced)";
+			impostorDepthPipeline[1] = device->CreatePipeline(di);
+		}
 		d.vertex = depthInstVS; AddInstanceStream(d); d.debugName = "Renderer.DepthPrepass (instanced)";
 		depthInstPipeline = device->CreatePipeline(d); culled(d, 1);
 		{
@@ -2380,6 +2403,9 @@ namespace p3d {
 		cl->Barriers(&b, 1);
 	}
 
+	// (PYROS_IMPOSTOR_PREPASS=0: impostors left to the lit pass alone, to compare)
+	static bool ImpostorsInPrepass() { static const TestSwitch unwanted("PYROS_IMPOSTOR_PREPASS", "0"); return !unwanted.On(); }
+
 	void SceneRenderer::RecordDepthAndAO(gfx::CommandList* cl, SceneGraph* scene, const uint32 frameOffset, const bool cullByDepth)
 	{
 		// The depth prepass
@@ -2420,7 +2446,7 @@ namespace p3d {
 			int instBound = 0;
 			// (what it draws: the opaque, not alpha-cut, not moved by a vertex stage of its own; in their order - by mesh
 			// within a material - so the same mesh one after another is one instanced draw)
-			std::vector<uint32> depthOrder, ownVertices;
+			std::vector<uint32> depthOrder, ownVertices, impostors;
 			depthOrder.reserve(opaqueOrder.size());
 			// (alpha-cut surfaces - foliage - too, cut by their base colour's alpha, where those pipelines are ready: the lit
 			// pass then rejects a crown's hidden leaves before lighting them)
@@ -2431,9 +2457,9 @@ namespace p3d {
 				if (cullByDepth && (it.cullArgs ? 1 : 0) != half) continue;
 				// (a surface of its own that may let a pixel go: whole here, what is seen through it would be missing from the light)
 				if (sceneDepth && it.mayDiscard) continue;
-				if (it.material && it.alphaTestOption && !(alphaReady && it.alphaCut && it.baseMap && !it.skinned)) continue;
-				if (it.lodFade != 0.f && !alphaReady) continue;     // (a crossfade's levels: in the prepass dithered, or not at all)
-				if (it.impostor) continue;     // (its depth is its own stage's: drawn by the lit pass alone)
+				if (it.material && it.alphaTestOption && !it.impostor && !(alphaReady && it.alphaCut && it.baseMap && !it.skinned)) continue;
+				if (it.lodFade != 0.f && !it.impostor && !alphaReady) continue;     // (a crossfade's levels: in the prepass dithered, or not at all)
+				if (it.impostor) { impostors.push_back(i); continue; }     // (cut by a stage of their own, below)
 				if (it.movesItself) { ownVertices.push_back(i); continue; }     // (drawn by their own vertex stage, below)
 				if (it.instances && !instReady) continue;
 				depthOrder.push_back(i);
@@ -2499,6 +2525,31 @@ namespace p3d {
 					cl->DrawIndexed(di.sided ? di.gpu->sidedCount : di.gpu->indexCount, count, 0, 0, 0);
 				}
 				k = e;
+			}
+			// Impostors: with their depth and their move on screen here, the temporal resolve follows a tree as one drives past
+			// it (without, it took it for the sky behind and smeared it), and the light meets each pixel of a wood once
+			if (ImpostorsInPrepass())
+			for (uint32 i : impostors)
+			{
+				const DrawItem &it = items[i];
+				const gfx::Pipeline p = impostorDepthPipeline[it.instances ? 1 : 0];
+				if (it.dataIndex == ~0u || !it.baseMap || !it.impostorNormal || !device->PipelineReady(p)) continue;
+				gfx::BindGroup &g = impostorDepthGroups[std::make_pair(it.baseMap.id, it.impostorNormal.id)];
+				if (!g)
+				{
+					gfx::Device::BindGroupEntry e[5]; e[0].binding = 0; e[0].buffer = frameData; e[0].size = sizeof(FrameData);
+					e[1].binding = 1; e[1].buffer = taaData; e[1].size = 208;
+					e[2].binding = 2; e[2].texture = it.baseMap;
+					e[3].binding = 3; e[3].texture = it.impostorNormal;
+					e[4].binding = 4; e[4].sampler = materialSampler;
+					g = device->CreateBindGroup(p, e, 5);
+				}
+				cl->SetPipeline(p);
+				cl->SetBindGroup(g, depthOffsets, 2);
+				DrawData dd;
+				memcpy(&dd, &itemData[it.dataIndex], sizeof(dd));
+				cl->DrawData(&dd, sizeof(dd));
+				DrawItemGeometry(cl, it, true);
 			}
 			// Surfaces that move their own vertices (the sea's sheet): through their own vertex stage, where they are
 			const uint32 slot = (uint32)(frameNumber % kFramesInFlight);
@@ -3220,6 +3271,8 @@ namespace p3d {
 		ForgetRayTracing();
 		for (std::map<std::array<uint32_t, 5>, gfx::BindGroup>::iterator i = surfaceGroups.begin(); i != surfaceGroups.end(); ++i) if (i->second) device->Destroy(i->second);
 		surfaceGroups.clear();
+		for (std::pair<const std::pair<uint32_t, uint32_t>, gfx::BindGroup> &g : impostorDepthGroups) if (g.second) device->Destroy(g.second);
+		impostorDepthGroups.clear();
 		if (skyboxGroup) { device->Destroy(skyboxGroup); skyboxGroup = gfx::BindGroup(); }
 		if (skyboxTableGroup) { device->Destroy(skyboxTableGroup); skyboxTableGroup = gfx::BindGroup(); }
 		if (skyboxTex) { device->Destroy(skyboxTex); skyboxTex = gfx::Texture(); }
@@ -3836,6 +3889,7 @@ namespace p3d {
 		dd.wet[3] = it.lodFade;
 		const Vec3 sss = SrgbToLinear(gm->GetSubsurfaceColor());
 		dd.subsurface[0] = sss.x; dd.subsurface[1] = sss.y; dd.subsurface[2] = sss.z; dd.subsurface[3] = gm->GetSubsurfaceStrength();
+		if (dd.subsurface[3] <= 0.f) dd.subsurface[1] = gm->GetShadowLift();     // (... and how far toward the sun it asks for its shadow)
 		if (dd.subsurface[3] <= 0.f) dd.subsurface[0] = gm->GetAlbedoFloor();     // (nothing under the skin: its colour's place holds the albedo's floor)
 		if (it.lensCut) dd.subsurface[3] = -1.f;     // (not inside the screen's lens: surface.frag - a gun's light under the skin is none)
 		}
@@ -5779,7 +5833,7 @@ namespace p3d {
 					md.wantsCut = true;
 				}
 				if (f != lodFades.end() && md.impostor)
-					it.lodFade = f->second;     // (an impostor: in no prepass - its own stage dithers, surface.frag)
+					it.lodFade = f->second;     // (an impostor: its own stages dither - impostordepth.frag, surface.frag)
 				else if (f != lodFades.end() && md.gm && !md.transparent && !it.skinned && !instancedComponent)
 				{
 					it.lodFade = f->second;
@@ -5911,6 +5965,7 @@ namespace p3d {
 				std::map<std::pair<Texture*, bool>, TextureGpu>::const_iterator b = textures.find(std::make_pair(md.maps[0], true));
 				if (b == textures.end() || !b->second.texture) continue;
 			}
+			if (md.impostor) { it.baseMap = TextureFor(md.maps[0], true, white, true); it.impostorNormal = TextureFor(md.maps[1], false, flatNormal, true); }     // (what its prepass cuts by)
 			it.pipeline = md.pipeline; it.pipelineInstanced = md.pipelineInstanced; it.group = md.group;
 			// (nothing to cut, not dissolving now, and not round the eye - its two draws made for a crossfade that is over: its
 			// one. Left on the two, every mesh that had faded once between its levels was drawn twice from then on)

@@ -74,6 +74,7 @@ namespace p3d
 		if (UVTransform != Vec4(1.f, 1.f, 0.f, 0.f)) m->SetUVTransform(GetUVScale(), GetUVOffset());
 		m->Wind = Wind;
 		m->LightThrough = LightThrough;
+		m->ShadowLift = ShadowLift;
 		m->Impostor = Impostor;
 		m->Ke = Ke;
 		m->Ka = Ka;

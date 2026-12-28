@@ -465,6 +465,7 @@ namespace p3d {
 				"setShadowOnly", &GenericShaderMaterial::SetShadowOnly,
 				"getAlphaCutoff", &GenericShaderMaterial::GetAlphaCutoff,
 				"setLightThrough", &GenericShaderMaterial::SetLightThrough,
+				"setShadowLift", &GenericShaderMaterial::SetShadowLift,
 				"setWind", sol::overload(
 					[](GenericShaderMaterial &m, f32 strength) { m.SetWind(strength); },
 					[](GenericShaderMaterial &m, f32 strength, f32 rate) { m.SetWind(strength, rate); },

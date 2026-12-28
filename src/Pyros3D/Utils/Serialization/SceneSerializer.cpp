@@ -924,6 +924,7 @@ namespace p3d {
 			SerializeTextureRef(m, "refractMap", gm->GetRefractMap());
 			m["alphaCutoff"] = gm->GetAlphaCutoff();
 			if (gm->GetLightThrough() > 0.f) m["lightThrough"] = gm->GetLightThrough();
+			if (gm->GetShadowLift() > 0.f) m["shadowLift"] = gm->GetShadowLift();
 			// (an octahedral impostor's grid, radius and centre: SetImpostor)
 			// (and its layout, w: the full sphere's, the depth atlas's - GenericShaderMaterial::SetImpostorDepth)
 			if (gm->GetImpostor().w > 0.f) m["impostor"] = { gm->GetImpostor().x, gm->GetImpostor().y, gm->GetImpostor().z, gm->GetImpostor().w };
@@ -3369,6 +3370,7 @@ static void ReadVolumetric(const json &j, ILightComponent *l)
 			if (std::shared_ptr<Texture> t = DeserializeTextureRef(j, "refractMap", textureCache, outAssets, true)) gm->SetRefractMap(t);
 			if (j.find("alphaCutoff") != j.end()) gm->SetAlphaCutoff(j.value("alphaCutoff", 0.5f));
 			if (j.contains("lightThrough")) gm->SetLightThrough(j.value("lightThrough", 0.f));
+			if (j.contains("shadowLift")) gm->SetShadowLift(j.value("shadowLift", 0.f));
 			if (j.contains("impostor") && j["impostor"].is_array() && j["impostor"].size() >= 3)
 			{
 				if (j["impostor"].size() >= 4)

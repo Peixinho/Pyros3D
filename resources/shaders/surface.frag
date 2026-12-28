@@ -931,6 +931,15 @@ vec3 SkyTowardPoint(vec3 p)
 // out for every one, to be thrown away by a blade that has none of it: with grass on the verges, a third of the frame.
 // What is left is what shows: the sun and its shadow, one tap, strewn a hand's width so its edge is a blade's; what comes
 // through from behind; the sky from all round; the lamps; the wet; the air between.
+// Where a surface asks for the sun's shadow: where it is - or, a crown made of crossed pictures
+// (GenericShaderMaterial::SetShadowLift, subsurface.y with nothing under the skin), that far on toward the sun, past its
+// own cards: one card's shadow on the next was a straight edge through the crown, and showed what it was made of
+float ShadowLift() { return uDraw.subsurface.w == 0.0 ? max(uDraw.subsurface.y, 0.0) : 0.0; }
+vec3 ShadowPoint(vec3 p)
+{
+	float lift = ShadowLift();
+	return lift > 0.0 && uFrame.sunDirection.w > 0.0 ? p + normalize(uFrame.sunDirection.xyz) * lift : p;
+}
 #ifdef GRASS
 vec3 GrassLight(vec3 albedo, vec3 n, vec3 emission)
 {
@@ -946,9 +955,9 @@ vec3 GrassLight(vec3 albedo, vec3 n, vec3 emission)
 		float turn = InterleavedGradientNoise(gl_FragCoord.xy) * 6.2831853;
 		float lit = uFrame.weather.y > 0.5
 			? textureLod(sampler2D(uAO, uMaterialSampler), gl_FragCoord.xy * uFrame.viewport.zw, 0.0).g
-			: SunShadowCheap(vWorldPosition + vec3(cos(turn), 0.0, sin(turn)) * 0.06, n);
+			: SunShadowCheap(ShadowPoint(vWorldPosition) + vec3(cos(turn), 0.0, sin(turn)) * (0.06 + 0.2 * ShadowLift()), n);
 		lit *= CloudShadow(vWorldPosition);
-		float past = uDraw.normalRows[0].w > 0.0 ? SunShadowPast(vWorldPosition) : 0.0;
+		float past = uDraw.normalRows[0].w > 0.0 ? max(SunShadowPast(vWorldPosition), ShadowLift() > 0.0 ? 0.6 : 0.0) : 0.0;     // (lifted past its own cards: its own shade told, as beyond the shadows' reach)
 		float into = pow(max(dot(-v, l), 0.0), 4.0) * 0.8 * (1.0 - 0.6 * lean), behind = max(dot(-n, l), 0.0) * 0.6;
 		color += uFrame.sunRadiance.rgb * lit * (max(dot(n, l), 0.0) * mix(1.0, 0.6, past) + uDraw.normalRows[0].w * (behind + into) * mix(1.0, 0.35, past)) / PI;
 	}
@@ -1226,14 +1235,14 @@ void main()
 	bool sunlit = dot(n, uFrame.sunDirection.xyz) > 0.0 || mod(uDraw.surface.w, 512.0) >= 2.0 || uDraw.subsurface.w > 0.0;
 	float sunShadow = uFrame.frame.w == 4.0 ? 1.0 : !sunlit ? 0.0 : uFrame.weather.y > 0.5
 		? textureLod(sampler2D(uAO, uMaterialSampler), gl_FragCoord.xy * uFrame.viewport.zw, 0.0).g
-		: SunShadow(vWorldPosition, ng, gl_FragCoord.xy);
+		: SunShadow(ShadowPoint(vWorldPosition), ng, gl_FragCoord.xy);
 	if (sunlit) sunShadow *= CloudShadow(vWorldPosition);
 	// A crown past the reach of the sun's shadows (a thin, lit-through material - SetLightThrough: leaves): within it
 	// half its leaves stand in the others' shade; beyond it every one was in full sun, and lit through from behind as
 	// well - a far wood pale and yellow under a low sun, that turned green and deep as the car came within the shadows'
 	// 400 m ("when we get closer, trees get shaded"). Out there a crown keeps its own average shade: 0.6 of the sun on
 	// it, 0.35 of what comes through it.
-	float pastShadows = uDraw.normalRows[0].w > 0.0 ? SunShadowPast(vWorldPosition) : 0.0;
+	float pastShadows = uDraw.normalRows[0].w > 0.0 ? max(SunShadowPast(vWorldPosition), ShadowLift() > 0.0 ? 0.6 : 0.0) : 0.0;     // (or lifted past its own cards - ShadowLift)
 	sunShadow *= mix(1.0, 0.6, pastShadows);
 	vec3 color = AllLights(vWorldPosition, n, ng, v, diffuseColor, f0, a, sunShadow);
 	// A clear coat (GenericShaderMaterial::SetClearcoat - a car's lacquer): a second layer over all of that, smooth
@@ -1320,7 +1329,7 @@ void main()
 		vec3 l = normalize(uFrame.sunDirection.xyz);
 		float behind = max(dot(-n, l), 0.0);
 		float into = pow(max(dot(-v, l), 0.0), 4.0);
-		float through = (uFrame.frame.w == 4.0 ? 1.0 : SunShadowCheap(vWorldPosition, -ng)) * CloudShadow(vWorldPosition) * mix(1.0, 0.35, pastShadows);
+		float through = (uFrame.frame.w == 4.0 ? 1.0 : SunShadowCheap(ShadowPoint(vWorldPosition), -ng)) * CloudShadow(vWorldPosition) * mix(1.0, 0.35, pastShadows);
 		// (looking into the sun, the glow through a leaned blade kept to its own texture's strength: at full it lit every
 		// tuft of a field alike, flat - a blade's own back still glows in full)
 		float lean = clamp(uDraw.wind.w, 0.0, 1.0);

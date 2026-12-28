@@ -150,6 +150,11 @@ namespace p3d
 		// For materials drawn with ShaderUsage::VertexWind - leaves and grass. Deferred frames.
 		void SetLightThrough(const f32 amount) { LightThrough = amount; }
 		f32 GetLightThrough() const { return LightThrough; }
+		// How far toward the sun (metres) it asks for the sun's shadow, 0 where it is. For a tree made of crossed pictures,
+		// about its crown's half width: what stands beyond shades it, its own cards no longer draw straight edges on each
+		// other. Not with light under the skin (SetSubsurface).
+		void SetShadowLift(const f32 metres) { ShadowLift = metres; }
+		f32 GetShadowLift() const { return ShadowLift; }
 		// Drawn into the sun's shadow only, never seen (a circuit's card trees, kept for the shadow they cast while what is
 		// seen of each is its octahedral impostor - whose own shadow would be its quad's)
 		void SetShadowOnly(const bool on) { ShadowOnly = on; }
@@ -269,6 +274,8 @@ namespace p3d
 		Vec4 Wind;
 		// See SetLightThrough().
 		f32 LightThrough = 0.f;
+		// See SetShadowLift().
+		f32 ShadowLift = 0.f;
 		// See SetImpostor().
 		Vec4 Impostor = Vec4(0.f, 0.f, 0.f, 0.f);
 		bool ShadowOnly = false;
