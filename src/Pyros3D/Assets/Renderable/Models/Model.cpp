@@ -479,6 +479,18 @@ namespace p3d {
 		if (!source) return;
 		Path = source->GetPath();
 		skeleton = source->GetSkeleton();
+		f32 whole = 0.f;     // (the whole model's size: what a vertex may move by goes by it)
+		{
+			bool any = false; Vec3 lo, hi;
+			for (IGeometry* geometry : source->Geometries)
+				for (const Vec3 &p : static_cast<ModelGeometry*>(geometry)->tVertex)
+				{
+					if (!any) { lo = hi = p; any = true; continue; }
+					lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y); lo.z = std::min(lo.z, p.z);
+					hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y); hi.z = std::max(hi.z, p.z);
+				}
+			if (any) whole = std::max(1e-5f, hi.distance(lo));
+		}
 		for (size_t gi = 0; gi < source->Geometries.size(); gi++)
 		{
 			const ModelGeometry &g = *static_cast<ModelGeometry*>(source->Geometries[gi]);
@@ -517,10 +529,15 @@ namespace p3d {
 					hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y); hi.z = std::max(hi.z, p.z);
 				}
 				const f32 diagonal = std::max(1e-5f, hi.distance(lo));
-				// The smallest cell that leaves no more than was asked for:
-				// halved in on, between a thousandth of the model and half of it.
+				// The smallest cell that leaves no more than was asked for,
+				// halved in on.
 				std::vector<uint64_t> cells;
-				f32 small = diagonal / 1024.f, big = diagonal * 0.5f;
+				// (and never one that joins what stands apart: a hundredth of the whole model at half its triangles, a twentieth at a
+				// tenth, nor much of the piece itself. Where the picture repeats, or a piece is many small ones, no cell leaves as few
+				// as was asked for: the search ended at half the model - a car's cabin with its corners a metre and a half from where
+				// they were, its triangles drawn through the windscreen from forty metres on. More are left there instead)
+				const f32 furthest = std::min(whole * 0.005f / Ratio, diagonal * 0.15f);
+				f32 small = std::min(diagonal / 1024.f, furthest * 0.5f), big = furthest;
 				for (int step = 0; step < 14; step++)
 				{
 					const f32 mid = sqrtf(small * big);

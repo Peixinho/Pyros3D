@@ -691,6 +691,23 @@ layout(location = 0) out vec4 outColor;      // linear HDR
 //P3D_SURFACE
 #endif
 
+// How the point under this pixel moves from one pixel to the next, across and down: world space, on the surface's plane.
+// Not the interpolated world position's own differences: a kilometre or two from the world's middle a position is known to
+// a tenth or a quarter of a millimetre, and half a metre from the eye a pixel is no more than that - the slope found from
+// them was another one every pixel (a cockpit far out on a long circuit: white dots all over its pillars and sunstrip).
+// One over the distance (gl_FragCoord.w) goes evenly across the screen over a plane, and is known to a ten-millionth of itself.
+void ScreenSteps(vec3 p, out vec3 dp1, out vec3 dp2)
+{
+	if (Orthographic()) { dp1 = dFdx(p); dp2 = dFdy(p); return; }
+	float q = max(gl_FragCoord.w, 1e-9);
+	vec3 r = mat3(uFrame.view) * (p - uFrame.cameraPosition.xyz) * q;     // (the pixel's ray, one long along the view)
+	vec2 a = vec2(2.0, -2.0) * uFrame.viewport.zw / uFrame.projection.xy;     // (and its step to the next pixel)
+	mat3 back = transpose(mat3(uFrame.view));
+	dp1 = back * ((vec3(a.x, 0.0, 0.0) - r * (dFdx(q) / q)) / q);
+	dp2 = back * ((vec3(0.0, a.y, 0.0) - r * (dFdy(q) / q)) / q);
+}
+vec3 FaceNormal(vec3 p) { vec3 a, b; ScreenSteps(p, a, b); vec3 n = cross(a, b); return n * inversesqrt(max(dot(n, n), 1e-30)); }
+
 // The tangent frame from the screen-space derivatives of the position and the texcoord (Schüler, "Normal
 // Mapping Without Precomputed Tangents") - no tangent attribute needed. t and b are the texcoord's gradients times
 // the determinant dot(dp1, dp2perp); his drops its sign, right where the screen's y goes up (OpenGL) - here it goes
@@ -698,7 +715,7 @@ layout(location = 0) out vec4 outColor;      // linear HDR
 // inside out, parallax sunk in). (A texture mirrored on the mesh is in the gradients already.)
 mat3 TangentFrame(vec3 n, vec3 p, vec2 uv)
 {
-	vec3 dp1 = dFdx(p), dp2 = dFdy(p);
+	vec3 dp1, dp2; ScreenSteps(p, dp1, dp2);
 	vec2 duv1 = dFdx(uv), duv2 = dFdy(uv);
 	vec3 dp2perp = cross(dp2, n), dp1perp = cross(n, dp1);
 	vec3 t = dp2perp * duv1.x + dp1perp * duv2.x;
@@ -988,7 +1005,7 @@ void main()
 	if (InstanceDissolved(vFade, vLodCode, LodDither(gl_FragCoord.xy))) discard;
 	vec3 ng = normalize(vNormal);
 	// (its back lit as its face: mirrored through it, as main's below)
-	vec3 face = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));
+	vec3 face = FaceNormal(vWorldPosition);
 	if (dot(face, ToEye(vWorldPosition)) < 0.0) face = -face;
 	float away = dot(ng, face);
 	if (away < 0.0) ng = normalize(ng - 2.0 * away * face);
@@ -1006,7 +1023,7 @@ void main()
 	// the face, not turned round: a picture card's normal leans up so that the sun lights it alike from either side, and
 	// turned round it faced the ground and the card's back was a dark slab; straight on, mirroring is turning round)
 	{
-		vec3 face = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));
+		vec3 face = FaceNormal(vWorldPosition);
 		if (dot(face, ToEye(vWorldPosition)) < 0.0) face = -face;
 		float away = dot(ng, face);
 		if (away < 0.0) ng = normalize(ng - 2.0 * away * face);
