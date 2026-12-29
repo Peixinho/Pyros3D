@@ -56,15 +56,12 @@ namespace p3d { namespace detail {
 	// next from ordinary floating-point/finite-difference jitter.
 	const f32 SAFETY_MARGIN = 0.75f;
 
-	// The listener's velocity is shared by every source currently playing,
-	// each with its own independently-set Doppler factor - so unlike a
-	// source clamping its OWN velocity against its OWN factor (exact, no
-	// guesswork), the listener has no single factor to clamp against. This
-	// is a documented ceiling instead: any source using a factor above this
-	// is not fully protected on the listener-velocity side of the formula
-	// (it remains fully protected on its own velocity side regardless,
-	// since that clamp always uses the real per-source factor).
-	const f32 LISTENER_ASSUMED_MAX_DOPPLER_FACTOR = 4.0f;
+	// The listener's velocity is shared by every source, each with its own
+	// Doppler factor, so it is clamped against the largest one any source has
+	// been given (never under 1, the default). A fixed 4 was assumed before,
+	// which held the listener to 64 m/s: at 300 km/h every other car was heard
+	// at the wrong pitch, though nothing used more than 1.
+	inline f32 &LargestDopplerFactor() { static f32 largest = 1.f; return largest; }
 
 	// Scales `velocity` down (preserving direction) so its magnitude cannot
 	// drive miniaudio's Doppler formula into the division-by-zero case for

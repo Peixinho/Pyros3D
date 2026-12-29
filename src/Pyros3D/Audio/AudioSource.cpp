@@ -321,6 +321,7 @@ namespace p3d {
 	void AudioSource::SetDopplerFactor(const f32 factor)
 	{
 		dopplerFactor = factor;
+		if (factor > detail::LargestDopplerFactor()) detail::LargestDopplerFactor() = factor;
 		if (!loaded) return;
 		ma_sound_set_doppler_factor(sound, factor);
 	}

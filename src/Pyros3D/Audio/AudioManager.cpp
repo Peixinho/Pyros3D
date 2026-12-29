@@ -266,7 +266,7 @@ namespace p3d {
 		// from getting there. An unclamped hit is an Inf/NaN pitch reaching
 		// the audio thread - reported as sound going silent, then the
 		// process hanging on shutdown waiting for that thread to unwind.
-		velocity = detail::ClampDopplerVelocity(velocity, detail::LISTENER_ASSUMED_MAX_DOPPLER_FACTOR);
+		velocity = detail::ClampDopplerVelocity(velocity, detail::LargestDopplerFactor());
 		ma_engine_listener_set_velocity(engine, 0, velocity.x, velocity.y, velocity.z);
 
 		lastListenerPosition = position;
