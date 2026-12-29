@@ -528,6 +528,13 @@ namespace p3d {
 			im->SetTexture(texture ? *texture : std::shared_ptr<Texture>());
 			return true;
 		});
+		// ui.setCover(element, on): the picture keeps its shape and fills its place, cut at the edges, not stretched
+		ui.set_function("setCover", [](GameObject* go, bool on) {
+			UIImage* im = FindComponent<UIImage>(go, ComponentType::UIImage);
+			if (!im) return false;
+			im->SetCover(on);
+			return true;
+		});
 		// x, y, inside = ui.pointer(scene): where the pointer is on the canvas,
 		// as the widgets were last told - right in the editor's viewport and
 		// in a built game alike, which getMousePosition() is not.

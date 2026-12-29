@@ -18,7 +18,7 @@ namespace p3d {
 	}
 
 	void UIQuad::Rebuild(const f32 width, const f32 height, const Vec2 &pivot,
-		const Vec4 &border, const Vec2 &textureSize, const bool flipV)
+		const Vec4 &border, const Vec2 &textureSize, const bool flipV, const bool cover)
 	{
 		// Same in-place rebuild Text::UpdateText() does - Dispose() the GPU
 		// buffers, clear the CPU arrays, refill, Build(). IGeometry bumps
@@ -70,6 +70,14 @@ namespace p3d {
 			py[0] = y0; py[1] = y0; py[2] = y1; py[3] = y1;
 			u[0] = 0.f; u[1] = 0.f; u[2] = 1.f; u[3] = 1.f;
 			v[0] = 0.f; v[1] = 0.f; v[2] = 1.f; v[3] = 1.f;
+			// (the part of the picture with the rect's shape, from its middle)
+			if (cover && width > 0.f && height > 0.f && textureSize.x > 0.f && textureSize.y > 0.f)
+			{
+				const f32 ratio = (width / height) / (textureSize.x / textureSize.y);
+				const f32 cu = ratio < 1.f ? 0.5f * (1.f - ratio) : 0.f, cv = ratio > 1.f ? 0.5f * (1.f - 1.f / ratio) : 0.f;
+				u[0] = u[1] = cu; u[2] = u[3] = 1.f - cu;
+				v[0] = v[1] = cv; v[2] = v[3] = 1.f - cv;
+			}
 		}
 
 		if (flipV)
@@ -244,6 +252,7 @@ namespace p3d {
 		builtPivot = Vec2(0.5f, 0.5f);
 		builtBorder = border;
 		built = false;
+		cover = false;
 		radial = false;
 		fillAmount = 1.f; fillOrigin = 90.f; fillSweep = 360.f; fillClockwise = true;
 		builtFill = -1.f;
@@ -337,7 +346,7 @@ namespace p3d {
 		UIQuad* q = static_cast<UIQuad*>(GetRenderable());
 		const bool flipV = false;
 		q->Rebuild(rect.width, rect.height, pivot, border,
-			Vec2((f32)texture->GetWidth(), (f32)texture->GetHeight()), flipV);
+			Vec2((f32)texture->GetWidth(), (f32)texture->GetHeight()), flipV, cover);
 
 		builtWidth = rect.width;
 		builtHeight = rect.height;

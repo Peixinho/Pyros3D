@@ -37,7 +37,7 @@ namespace p3d {
 		// flipV: the picture's rows run bottom to top (a render target on
 		// OpenGL) - v is turned over so it still shows the right way up.
 		void Rebuild(const f32 width, const f32 height, const Vec2 &pivot,
-			const Vec4 &border, const Vec2 &textureSize, const bool flipV = false);
+			const Vec4 &border, const Vec2 &textureSize, const bool flipV = false, const bool cover = false);
 
 		// Only `amount` (0..1) of a sweep round the rect's centre: a fan from the centre to the rect's edge, from
 		// `originDeg` (0 to the right, 90 up), `sweepDeg` long, clockwise or not - the picture under it cut exactly
@@ -84,6 +84,12 @@ namespace p3d {
 		void SetBorder(const Vec4 &border);
 		const Vec4 &GetBorder() const { return border; }
 
+		// Cover: the picture keeps its own shape and fills the rect - what does not fit is cut off, evenly at both ends -
+		// where it is otherwise stretched to the rect. For a full-screen picture on a screen of any shape. Off by
+		// default; a border (9-slice) or a radial fill goes before it.
+		void SetCover(const bool on) { if (on != cover) { cover = on; built = false; } }
+		bool GetCover() const { return cover; }
+
 		// Called by UICanvas once its layout pass has solved this element's
 		// rect. Rebuilds the mesh only when the size actually changed.
 		// Radial fill: the image shown over `amount` (0..1) of a sweep round its centre - from `originDeg` (0 to the
@@ -112,6 +118,7 @@ namespace p3d {
 
 		// What the mesh currently reflects, so a canvas solving every frame
 		// doesn't rebuild vertex buffers every frame.
+		bool cover;
 		bool radial;
 		f32 fillAmount, fillOrigin, fillSweep;
 		bool fillClockwise;

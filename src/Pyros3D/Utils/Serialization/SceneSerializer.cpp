@@ -2402,6 +2402,7 @@ static void ReadVolumetric(const json &j, ILightComponent *l)
 			j["type"] = "UIImage";
 			j["tint"] = ToJson(img->GetTint());
 			j["border"] = ToJson(img->GetBorder());
+			if (img->GetCover()) j["cover"] = true;
 			if (img->HasRadialFill())
 				j["radialFill"] = { { "amount", img->GetFillAmount() }, { "origin", img->GetFillOrigin() }, { "sweep", img->GetFillSweep() }, { "clockwise", img->GetFillClockwise() } };
 			// Skips a texture with no recoverable source, exactly like a
@@ -4891,6 +4892,7 @@ static void ReadVolumetric(const json &j, ILightComponent *l)
 			if (std::shared_ptr<Texture> t = DeserializeTextureRef(j, "texture", textureCache, outAssets))
 				img->SetTexture(t);
 			if (j.find("border") != j.end()) img->SetBorder(Vec4FromJson(j["border"]));
+			img->SetCover(j.value("cover", false));
 			if (j.find("radialFill") != j.end() && j["radialFill"].is_object())
 			{
 				const json &f = j["radialFill"];

@@ -74,7 +74,11 @@ namespace p3d {
 		json kids = json::array();
 		kids.push_back(LsNode("Loading_Background", { LsRect(0.f, 0.f, 1.f, 1.f, 0.f, 0.f, 0.f, 0.f), LsImage(look.background) }));
 		if (!look.image.empty())
-			kids.push_back(LsNode("Loading_Image", { LsRect(0.f, 0.f, 1.f, 1.f, 0.f, 0.f, 0.f, 0.f), LsImage(Vec4(1.f, 1.f, 1.f, 1.f), look.image) }));
+		{
+			json picture = LsImage(Vec4(1.f, 1.f, 1.f, 1.f), look.image);
+			picture["cover"] = true;      // (its own shape on a screen of any shape)
+			kids.push_back(LsNode("Loading_Image", { LsRect(0.f, 0.f, 1.f, 1.f, 0.f, 0.f, 0.f, 0.f), picture }));
+		}
 		kids.push_back(LsNode("Loading_Title", { LsRect(0.5f, 0.5f, 0.5f, 0.5f, -900.f, -90.f, 900.f, 30.f),
 			LsText(look.title.empty() ? std::string("Loading") : look.title, 84.f, look.text, "Center") }));
 		kids.push_back(bar);
