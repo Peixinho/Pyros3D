@@ -174,6 +174,11 @@ namespace p3d
 		bool IsImpostorDepth() const { return Impostor.w > 3.5f; }
 		const Vec4 &GetImpostor() const { return Impostor; }
 		void SetWind(const f32 strength, const f32 rate = 1.6f, const f32 spatialFrequency = 0.12f, const f32 skyLean = 0.f) { Wind = Vec4(strength, rate, spatialFrequency, skyLean); }
+		// A tree's cards of leaves going one at a time with its distance, those left growing to cover them (instanced and
+		// alpha-tested, of a mesh made for it - instancing.glsl, ThinnedCard): all of them to `from` metres, a share of
+		// (from / distance)^0.9 beyond, each grown by that share to the power -grow, and up to
+		// `shade` darker as they go (large cards hide less of the dark between them). In place of its sway in the wind
+		void SetCardThinning(const f32 from, const f32 grow = 0.25f, const f32 shade = 0.f) { Wind = Vec4(0.f, grow, shade, from > 0.f ? -from : 0.f); }
 		const Vec4 &GetWind() const { return Wind; }
 
 		// A new, independent material with the same options, properties

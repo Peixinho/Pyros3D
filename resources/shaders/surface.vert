@@ -80,7 +80,8 @@ void main()
 #endif
 #ifdef INSTANCED
 	mat4 model = uDraw.model * ShapedInstance(InstanceMatrix(), uDraw.shape, uDraw.model, uFrame.cameraPosition.xyz);
-	vec4 world = model * vec4(WindSway(aPosition, model[3].xyz, uDraw.wind, uFrame.sky.z), 1.0);
+	vec2 texcoord = aTexcoord;
+	vec4 world = model * vec4(WindSway(ThinnedCard(aPosition, texcoord, distance(model[3].xyz, uFrame.cameraPosition.xyz), uDraw.wind), model[3].xyz, uDraw.wind, uFrame.sky.z), 1.0);
 	vNormal = transpose(inverse(mat3(model))) * aNormal;
 #elif defined(SKINNED)
 	// (posed by its bones, then placed by its object)
@@ -96,11 +97,17 @@ void main()
 	// leaning to the sky, it takes the light the ground under it takes)
 	if (uDraw.wind.w > 0.0) vNormal = mix(normalize(vNormal), vec3(0.0, 1.0, 0.0), min(uDraw.wind.w, 1.0));
 	vTint = InstanceTint();
+#ifdef INSTANCED
+	vTint.rgb *= ThinnedShade(distance(model[3].xyz, uFrame.cameraPosition.xyz), uDraw.wind);
+#endif
 	vFade = gInstanceFade; vLodCode = InstanceLodCode();
 #ifdef VERTEX_COLOR
 	vTint *= vec4(SrgbDecode(aColor.rgb), aColor.a);
 #endif
-	vTexcoord = aTexcoord * uDraw.uvTransform.xy + uDraw.uvTransform.zw;
+#ifndef INSTANCED
+	vec2 texcoord = aTexcoord;
+#endif
+	vTexcoord = texcoord * uDraw.uvTransform.xy + uDraw.uvTransform.zw;
 #ifdef CUSTOM_VERTEX
 	VertexData vd;
 	vd.position = world.xyz; vd.normal = vNormal; vd.uv = aTexcoord * uDraw.uvTransform.xy + uDraw.uvTransform.zw;

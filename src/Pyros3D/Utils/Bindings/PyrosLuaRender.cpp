@@ -426,6 +426,7 @@ namespace p3d {
 				"setColorRGBA", [](GenericShaderMaterial &m, const f32 r, const f32 g, const f32 b, const f32 a) { m.SetColor(Vec4(r, g, b, a)); },
 				"setSpecular", &GenericShaderMaterial::SetSpecular,
 				"setSpecularFactor", &GenericShaderMaterial::SetSpecularFactor,
+				"setCardThinning", [](GenericShaderMaterial &m, f32 from, sol::optional<f32> grow, sol::optional<f32> shade) { m.SetCardThinning(from, grow.value_or(0.25f), shade.value_or(0.f)); },
 				"setColorMap", &GenericShaderMaterial::SetColorMap,
 				"setSpecularMap", &GenericShaderMaterial::SetSpecularMap,
 				"setNormalMap", &GenericShaderMaterial::SetNormalMap,

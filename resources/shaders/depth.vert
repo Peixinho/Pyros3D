@@ -38,10 +38,16 @@ void main()
 	mat4 instance = ShapedInstance(InstanceMatrix(), uDraw.shape, uDraw.model, uFrame.cameraPosition.xyz);
 	mat4 placed = uDraw.model * instance;
 	vec3 origin = placed[3].xyz;
-	vec3 posed = (SkinMatrix(uDraw.skin.x) * vec4(aPosition, 1.0)).xyz;
+#if defined(INSTANCED) && defined(ALPHA)
+	vec2 texcoord = aTexcoord;
+	vec3 position = ThinnedCard(aPosition, texcoord, distance(origin, uFrame.cameraPosition.xyz), uDraw.wind);
+#else
+	vec3 position = aPosition;
+#endif
+	vec3 posed = (SkinMatrix(uDraw.skin.x) * vec4(position, 1.0)).xyz;
 	vec4 localBefore = instance * vec4(WindSway(posed, origin, uDraw.wind, uDraw.skin.z), 1.0);
 #if defined(INSTANCED)
-	vec4 world = placed * vec4(WindSway(aPosition, origin, uDraw.wind, uDraw.skin.y), 1.0);
+	vec4 world = placed * vec4(WindSway(position, origin, uDraw.wind, uDraw.skin.y), 1.0);
 #elif defined(SKINNED)
 	vec4 world = uDraw.model * (SkinMatrix(uDraw.skin.x) * vec4(aPosition, 1.0));
 #else
@@ -52,7 +58,10 @@ void main()
 	vPrevious = uTaa.previousViewProjection * (uDraw.previousModel * localBefore);
 	vLensCut = uDraw.alpha.z;
 #ifdef ALPHA
-	vTexcoord = aTexcoord * uDraw.uvTransform.xy + uDraw.uvTransform.zw;
+#ifndef INSTANCED
+	vec2 texcoord = aTexcoord;
+#endif
+	vTexcoord = texcoord * uDraw.uvTransform.xy + uDraw.uvTransform.zw;
 	vFade = gInstanceFade; vLodCode = InstanceLodCode();
 #endif
 }
