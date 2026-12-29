@@ -1764,6 +1764,7 @@ void PyrosPlayer::Update()
 	if (simStep > 0.0) simClock += simStep;
 	const f64 time = simStep > 0.0 ? simClock : GetTime();
 	const f64 dt = simStep > 0.0 ? simStep : GetTimeInterval();
+	RenderGlobals::FrameSeconds() = (f32)dt;
 	// The on-screen controls: live while the game holds the pointer; fingers into keys and movement
 	TouchControls::Instance().SetLive(mouseCaptured && sceneLoaded);
 	TouchControls::Instance().Update(Width, Height);

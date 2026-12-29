@@ -27,6 +27,10 @@ namespace p3d {
 	namespace RenderGlobals {
 		// The ambient light, scaled (1: as each scene says)
 		PYROS3D_API f32 &AmbientScale();
+		// How much time this frame's moves are of, seconds: what the game moved things by (0: not said - the renderer's own
+		// clock). The motion blur and the temporal resolve read a move on screen as a speed by it. The renderer's clock is
+		// read past its wait for the GPU, the game's before it: the two differ from frame to frame, and the blur pulsed
+		PYROS3D_API f32 &FrameSeconds();
 		// A background colour every view clears to in place of its scene's (sRGB; w 0: none set)
 		PYROS3D_API Vec4 &BackgroundOverride();
 		// The weather a game sets (setPostEffectParam("Sky", ...) - its uCloudCover, uHaze, uRain): the clouds' cover

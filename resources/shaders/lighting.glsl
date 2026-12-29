@@ -28,9 +28,12 @@ float V_SmithGGXCorrelated(float NoV, float NoL, float a)
 	float gl = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);
 	return 0.5 / max(gv + gl, 1e-5);
 }
+// (edge on, everything mirrors: 1. Less for what hardly mirrors head on, rough with its own little shadows - surface.frag
+// says so for a leaf)
+float gEdgeMirror = 1.0;
 vec3 F_Schlick(float VoH, vec3 f0)
 {
-	return f0 + (1.0 - f0) * pow(1.0 - VoH, 5.0);
+	return f0 + (vec3(gEdgeMirror) - f0) * pow(1.0 - VoH, 5.0);
 }
 
 // What a light coming from l with this radiance gives back toward v

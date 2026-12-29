@@ -13,6 +13,7 @@ namespace p3d {
 	}
 	namespace RenderGlobals {
 		f32 &AmbientScale() { static f32 scale = 1.f; return scale; }
+		f32 &FrameSeconds() { static f32 seconds = 0.f; return seconds; }
 		Vec4 &BackgroundOverride() { static Vec4 colour(0.f, 0.f, 0.f, 0.f); return colour; }
 		f32 &CloudCover() { static f32 cover = -1.f; return cover; }
 		f32 &Haze() { static f32 haze = -1.f; return haze; }

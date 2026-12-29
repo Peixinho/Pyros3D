@@ -1243,6 +1243,11 @@ void main()
 	// ground would, a wet road's sheen over every tuft looking toward it - a pale flat glare, no blade to be seen. A
 	// blade's own surface is matte: its shine goes with its lean)
 	f0 *= 1.0 - 0.9 * clamp(uDraw.wind.w, 0.0, 1.0);
+	// (a leaf, a needle - thin, lit through - duller than 1.25 % head on: as dull edge on, in proportion. A full mirror
+	// there whatever its material said, a wood against the sun had pale branches all over its shade. Not a field's blades)
+#ifndef GRASS
+	if (uDraw.normalRows[0].w > 0.0) gEdgeMirror = clamp(dot(f0, vec3(80.0 / 3.0)), 0.0, 1.0);
+#endif
 	vec3 diffuseColor = s.albedo * (1.0 - metallic);
 
 	// (the shadow by the geometric normal: a normal map's bumps would only move the offset about)

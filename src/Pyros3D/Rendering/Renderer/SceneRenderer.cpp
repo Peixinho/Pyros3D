@@ -7353,7 +7353,8 @@ namespace p3d {
 		{
 			const f64 now = std::chrono::duration<f64>(std::chrono::steady_clock::now().time_since_epoch()).count();
 			fd.frame[0] = lastFrameTime > 0.0 ? (f32)std::min(now - lastFrameTime, 0.25) : 0.f;     // (seconds since the last frame)
-			postFrameSeconds = fd.frame[0] > 0.f ? fd.frame[0] : 1.f / 60.f;
+			const f32 moved = RenderGlobals::FrameSeconds();     // (the game's own step: what this frame's moves are of)
+			postFrameSeconds = moved > 0.f ? std::min(moved, 0.25f) : fd.frame[0] > 0.f ? fd.frame[0] : 1.f / 60.f;
 			lastFrameTime = now;
 		}
 		fd.frame[1] = toneCurve ? exposure : -exposure;     // (negative: no curve - tonemap.frag)
