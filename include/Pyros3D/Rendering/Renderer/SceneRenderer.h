@@ -944,6 +944,7 @@ namespace p3d {
 			bool texturesPending = false;     // (its group or baseMap made with a fallback for a map not made yet: made again once it is)
 			gfx::Pipeline plain, plainInstanced, cut, cutInstanced;     // (alpha-cut: its one-draw pipelines, and its cut's; `pipeline` its light at the cut's depth)
 			bool instanced = false;
+			Vec3 lastPlace;                                   // (where its object stood in that frame: RenderingComponent::SetSpinBlur)
 			Matrix lastModel; uint64 modelFrame = ~0ull;      // (its matrix, and the frame it was drawn with it)
 			bool skinnedPipeline = false;
 		};

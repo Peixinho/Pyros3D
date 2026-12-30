@@ -5728,6 +5728,14 @@ namespace p3d {
 			it.model = placeKept ? md.model : ownerWorld * rm->Pivot;
 			// (its matrix last frame, where it was drawn then: its move on screen)
 			it.previousModel = md.modelFrame + 1 == frameNumber ? md.lastModel : it.model;
+			// (one whose turning is not to be blurred: as it is now, where its object stood then)
+			const Vec3 place = ownerWorld.GetTranslation();
+			if (!rc->spinBlur && md.modelFrame + 1 == frameNumber)
+			{
+				it.previousModel = it.model;
+				it.previousModel.m[12] += md.lastPlace.x - place.x; it.previousModel.m[13] += md.lastPlace.y - place.y; it.previousModel.m[14] += md.lastPlace.z - place.z;
+			}
+			md.lastPlace = place;
 			for (int k = 0; k < 16 && !it.moved; k++) it.moved = it.previousModel.m[k] != it.model.m[k];
 			md.lastModel = it.model; md.modelFrame = frameNumber;
 			if (instancedComponent)

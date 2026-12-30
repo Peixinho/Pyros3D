@@ -569,6 +569,12 @@ namespace p3d {
 		void SetScreenLensCut(const bool on) { screenLensCut = on; }
 		bool GetScreenLensCut() const { return screenLensCut; }
 		bool screenLensCut = false;
+		// Its own turning left out of its move on screen (motion blur, the temporal resolve): it moves as its object's place
+		// does. For what turns fast and has its blur in its own look - a wheel, a propeller: a turn of tens of degrees a frame,
+		// blurred along straight lines, is a halo round it, and what passes behind takes its colour.
+		void SetSpinBlur(const bool on) { spinBlur = on; }
+		bool GetSpinBlur() const { return spinBlur; }
+		bool spinBlur = true;
 	protected:
 		bool lightsPerGeometry = false;
 	public:

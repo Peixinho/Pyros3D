@@ -639,6 +639,8 @@ namespace p3d {
 				"isActive", &IComponent::IsActive,
 				// (not drawn inside the screen's lens - setScreenLens - while there is one: a gun at a scope)
 				"setScreenLensCut", [](LUA_RenderingComponent &r, const bool on) { r.SetScreenLensCut(on); },
+				// setSpinBlur(false): its own turning left out of the motion blur - a wheel whose blur is in its look
+				"setSpinBlur", [](LUA_RenderingComponent &r, const bool on) { r.SetSpinBlur(on); },
 				"init", &LUA_RenderingComponent::Init,
 				"update", &LUA_RenderingComponent::Update,
 				"destroy", &LUA_RenderingComponent::Destroy,
