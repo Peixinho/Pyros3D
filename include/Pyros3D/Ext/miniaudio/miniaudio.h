@@ -76604,9 +76604,17 @@ static void ma_engine_node_update_pitch_if_required(ma_engine_node* pEngineNode)
         isUpdateRequired = MA_TRUE;
     }
 
-    if (pEngineNode->oldDopplerPitch != pEngineNode->spatializer.dopplerPitch) {
-        pEngineNode->oldDopplerPitch  = pEngineNode->spatializer.dopplerPitch;
-        isUpdateRequired = MA_TRUE;
+    /*
+    Pyros3D: the Doppler pitch only while the sound is spatialized. The spatializer writes it as it processes, so a sound taken out of
+    the world (ma_sound_set_spatialization_enabled(MA_FALSE)) kept its last one for good - a car's engine, several loops at once, each
+    at the pitch it was left with.
+    */
+    {
+        float newDopplerPitch = ma_atomic_load_explicit_32(&pEngineNode->isSpatializationDisabled, ma_atomic_memory_order_acquire) ? 1 : pEngineNode->spatializer.dopplerPitch;
+        if (pEngineNode->oldDopplerPitch != newDopplerPitch) {
+            pEngineNode->oldDopplerPitch  = newDopplerPitch;
+            isUpdateRequired = MA_TRUE;
+        }
     }
 
     if (isUpdateRequired) {
